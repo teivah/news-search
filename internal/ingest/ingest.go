@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/mmcdole/gofeed"
 	"golang.org/x/net/html"
 
+	"github.com/teivah/news-search/internal/db"
 	"github.com/teivah/news-search/internal/voyage"
 )
 
@@ -241,24 +241,10 @@ func store(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, articles 
 			INSERT INTO articles (url, source, title, summary, published_at, embedding)
 			VALUES ($1, $2, $3, $4, $5, $6::vector)
 			ON CONFLICT (url) DO NOTHING`,
-			a.URL, a.Source, a.Title, a.Summary, a.PublishedAt, vectorLiteral(embeddings[i]))
+			a.URL, a.Source, a.Title, a.Summary, a.PublishedAt, db.Vector(embeddings[i]))
 	}
 	if err := pool.SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("insert: %w", err)
 	}
 	return nil
-}
-
-// vectorLiteral formats v as pgvector's text input, "[1,2,3]".
-func vectorLiteral(v []float32) string {
-	var b strings.Builder
-	b.WriteByte('[')
-	for i, f := range v {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(strconv.FormatFloat(float64(f), 'g', -1, 32))
-	}
-	b.WriteByte(']')
-	return b.String()
 }

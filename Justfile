@@ -12,6 +12,10 @@ db:
 ingest *args:
     go run . ingest {{args}}
 
+# Serve the search page (/) and the JSON API (/search?q=...); `just serve -addr :9000` listens elsewhere.
+serve *args:
+    go run . serve {{args}}
+
 # Open psql on the database.
 psql:
     psql "$DATABASE_URL"
