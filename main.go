@@ -36,7 +36,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: news-search ingest [-interval 2m] | serve [-addr :8080] | eval [capture|judge] [-dir eval] [-v] [-ungrouped]")
+		return fmt.Errorf("usage: news-search ingest [-interval 2m] | serve [-addr :8080] | eval [capture|judge] [-dir eval] [-v] [-ungrouped] [-keyword-only]")
 	}
 	_ = godotenv.Load()
 
@@ -116,6 +116,7 @@ func runEval(ctx context.Context, args []string) error {
 	dir := fs.String("dir", "eval", "directory holding the captured feeds, the queries and the grades")
 	verbose := fs.Bool("v", false, "list each query's results")
 	ungrouped := fs.Bool("ungrouped", false, "search without folding articles into stories")
+	keywordOnly := fs.Bool("keyword-only", false, "search by keyword alone, as when Voyage is down")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -132,7 +133,7 @@ func runEval(ctx context.Context, args []string) error {
 
 	switch step {
 	case "run":
-		return eval.Run(ctx, pool, embedder, *dir, *ungrouped, *verbose, os.Stdout)
+		return eval.Run(ctx, pool, embedder, *dir, *ungrouped, *keywordOnly, *verbose, os.Stdout)
 	case "judge":
 		jevKey, err := env("JEV_API_KEY")
 		if err != nil {

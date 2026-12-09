@@ -17,8 +17,10 @@ var pageHTML string
 type pageData struct {
 	Query   string
 	Results []Result
-	Took    time.Duration
-	Error   string
+	// Degraded is true when the results are the keyword matches only.
+	Degraded bool
+	Took     time.Duration
+	Error    string
 }
 
 // Page serves the search page: GET / is the search bar, GET /?q=... the
@@ -35,14 +37,14 @@ func Page(s *Searcher) http.Handler {
 			defer cancel()
 
 			start := time.Now()
-			results, err := s.Search(ctx, data.Query, defaultLimit)
+			results, degraded, err := s.Search(ctx, data.Query, defaultLimit)
 			data.Took = time.Since(start).Round(time.Millisecond)
 			if err != nil {
 				slog.Error("search failed", "query", data.Query, "err", err)
 				data.Error = "The search failed. Try again in a moment."
 				w.WriteHeader(http.StatusBadGateway)
 			}
-			data.Results = results
+			data.Results, data.Degraded = results, degraded
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := page.Execute(w, data); err != nil {

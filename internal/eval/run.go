@@ -65,8 +65,9 @@ type queryScore struct {
 
 // Run searches the frozen corpus for every query, as of its capture time,
 // and writes the report to w. With verbose, it also lists each query's
-// results; with ungrouped, the search doesn't fold articles into stories.
-func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir string, ungrouped, verbose bool, w io.Writer) error {
+// results; with ungrouped, the search doesn't fold articles into stories;
+// with keywordOnly, it searches as it does while Voyage is down.
+func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir string, ungrouped, keywordOnly, verbose bool, w io.Writer) error {
 	manifest, err := load(ctx, pool, embedder, dir)
 	if err != nil {
 		return err
@@ -90,10 +91,13 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 	if ungrouped {
 		searcher = searcher.Ungrouped()
 	}
+	if keywordOnly {
+		searcher = searcher.KeywordOnly()
+	}
 
 	scores := make([]queryScore, len(queries))
 	for i, q := range queries {
-		results, err := searcher.Search(ctx, q.Query, topK)
+		results, _, err := searcher.Search(ctx, q.Query, topK)
 		if err != nil {
 			return fmt.Errorf("search %q: %w", q.Query, err)
 		}
@@ -113,7 +117,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 				}
 			}
 		}
-		everything, err := searcher.Search(ctx, q.Query, everyResult)
+		everything, _, err := searcher.Search(ctx, q.Query, everyResult)
 		if err != nil {
 			return fmt.Errorf("search %q: %w", q.Query, err)
 		}

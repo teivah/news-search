@@ -6,10 +6,12 @@ package search
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
 
@@ -58,6 +60,14 @@ const (
 
 	// freshness is 1 at publication and halves every freshnessHalfLife.
 	freshnessHalfLife = 12 * time.Hour
+
+	// embedBudget is how long a search waits for Voyage to embed its
+	// query, about six times a usual call. Past it, or when the call
+	// fails, the search goes on with keywords alone.
+	embedBudget = 1500 * time.Millisecond
+	// embeddingCacheSize is how many queries keep their embedding in
+	// memory, 4 KB each.
+	embeddingCacheSize = 1000
 )
 
 type Embedder interface {
@@ -71,6 +81,11 @@ type Searcher struct {
 	now      func() time.Time
 	// ungrouped turns story grouping off: every article is its own result.
 	ungrouped bool
+	// keywordOnly searches without embedding the query, as a search does
+	// when Voyage is down.
+	keywordOnly bool
+	embeddings  *embeddingCache
+	embedBudget time.Duration
 }
 
 // New returns a Searcher over the live articles, as of now.
@@ -81,7 +96,10 @@ func New(pool *pgxpool.Pool, embedder Embedder) *Searcher {
 // NewOver returns a Searcher over the articles in table, as of now():
 // eval searches its frozen corpus as of the time it was captured.
 func NewOver(pool *pgxpool.Pool, embedder Embedder, table string, now func() time.Time) *Searcher {
-	return &Searcher{pool: pool, embedder: embedder, table: table, now: now}
+	return &Searcher{
+		pool: pool, embedder: embedder, table: table, now: now,
+		embeddings: newEmbeddingCache(embeddingCacheSize), embedBudget: embedBudget,
+	}
 }
 
 type Result struct {
@@ -139,59 +157,93 @@ func (s *Searcher) Ungrouped() *Searcher {
 	return &c
 }
 
+// KeywordOnly returns a copy of s that searches by keyword alone, for
+// eval to measure what a search is worth while Voyage is down.
+func (s *Searcher) KeywordOnly() *Searcher {
+	c := *s
+	c.keywordOnly = true
+	return &c
+}
+
 // Search returns the limit best stories for query: each result is a
 // story's best article, with the other articles telling it as Related.
-func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]Result, error) {
-	candidates, err := s.candidates(ctx, query)
+// degraded reports a search that went on without the query's embedding,
+// which Voyage didn't give in time: its results are the keyword matches
+// only.
+func (s *Searcher) Search(ctx context.Context, query string, limit int) (results []Result, degraded bool, err error) {
+	candidates, degraded, err := s.candidates(ctx, query)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	results := rank(candidates, s.now(), true)
+	results = rank(candidates, s.now(), true, degraded)
 	if s.ungrouped {
-		return results[:min(limit, len(results))], nil
+		return results[:min(limit, len(results))], degraded, nil
 	}
-	return group(results, limit), nil
+	return group(results, limit), degraded, nil
 }
 
 // Candidates returns every article either search finds for query, scored
 // and best first, with no threshold and no grouping: what a change to the
-// threshold or the ranking can surface, so what is worth judging.
+// threshold or the ranking can surface, so what is worth judging. It
+// fails without the query's embedding.
 func (s *Searcher) Candidates(ctx context.Context, query string) ([]Result, error) {
-	candidates, err := s.candidates(ctx, query)
+	candidates, degraded, err := s.candidates(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	return rank(candidates, s.now(), false), nil
+	if degraded {
+		return nil, fmt.Errorf("no embedding for %q", query)
+	}
+	return rank(candidates, s.now(), false, false), nil
 }
 
 // candidates returns the articles either search finds for query. The
-// keyword search runs while Voyage embeds the query; the vector search
+// keyword search runs while the query is embedded; the vector search
 // follows, and also measures the keyword search's articles against the
-// query, so every candidate has both scores.
-func (s *Searcher) candidates(ctx context.Context, query string) ([]candidate, error) {
+// query, so every candidate has both scores. Without an embedding the
+// candidates are the keyword search's alone, and degraded is true.
+func (s *Searcher) candidates(ctx context.Context, query string) (candidates []candidate, degraded bool, err error) {
 	var (
 		lexical   map[int64]float64
 		embedding []float32
 	)
-	g, gctx := errgroup.WithContext(ctx)
+	var g errgroup.Group
 	g.Go(func() error {
 		var err error
-		lexical, err = s.lexicalSearch(gctx, query)
+		lexical, err = s.lexicalSearch(ctx, query)
 		return err
 	})
 	g.Go(func() error {
-		embeddings, err := s.embedder.Embed(gctx, voyage.InputQuery, []string{query})
-		if err != nil {
-			return fmt.Errorf("embed query: %w", err)
-		}
-		embedding = embeddings[0]
+		embedding = s.embed(ctx, query)
 		return nil
 	})
 	if err := g.Wait(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	return s.vectorSearch(ctx, embedding, lexical)
+	candidates, err = s.vectorSearch(ctx, embedding, lexical)
+	return candidates, embedding == nil, err
+}
+
+// embed returns the query's embedding, from memory if the query was
+// searched before, from Voyage within embedBudget otherwise. It returns
+// nil when Voyage fails or takes longer: the search does without.
+func (s *Searcher) embed(ctx context.Context, query string) []float32 {
+	if s.keywordOnly {
+		return nil
+	}
+	if embedding, ok := s.embeddings.get(query); ok {
+		return embedding
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.embedBudget)
+	defer cancel()
+	embeddings, err := s.embedder.Embed(ctx, voyage.InputQuery, []string{query})
+	if err != nil || len(embeddings) != 1 {
+		slog.Warn("query not embedded, searching by keyword only", "query", query, "err", err)
+		return nil
+	}
+	s.embeddings.put(query, embeddings[0])
+	return embeddings[0]
 }
 
 // lexicalSearch returns the keyword score of the candidatesPerList
@@ -224,7 +276,8 @@ func (s *Searcher) lexicalSearch(ctx context.Context, query string) (map[int64]f
 
 // vectorSearch returns the candidatesPerList articles closest to the
 // query's embedding, plus the keyword search's articles, each with its
-// cosine similarity to the query.
+// cosine similarity to the query. With no embedding, it returns the
+// keyword search's articles alone, their similarity unknown.
 func (s *Searcher) vectorSearch(ctx context.Context, embedding []float32, lexical map[int64]float64) ([]candidate, error) {
 	lexicalIDs := make([]int64, 0, len(lexical))
 	for id := range lexical {
@@ -232,11 +285,21 @@ func (s *Searcher) vectorSearch(ctx context.Context, embedding []float32, lexica
 	}
 
 	const columns = `id, title, url, source, summary, published_at, 1 - (embedding <=> $1::vector), embedding::real[]`
-	rows, err := s.pool.Query(ctx, `
-		(SELECT `+columns+` FROM `+s.table+` ORDER BY embedding <=> $1::vector LIMIT $2)
-		UNION ALL
-		(SELECT `+columns+` FROM `+s.table+` WHERE id = ANY($3))`,
-		db.Vector(embedding), candidatesPerList, lexicalIDs)
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if embedding == nil {
+		rows, err = s.pool.Query(ctx, `
+			SELECT id, title, url, source, summary, published_at, 0::float8, embedding::real[]
+			FROM `+s.table+` WHERE id = ANY($1)`, lexicalIDs)
+	} else {
+		rows, err = s.pool.Query(ctx, `
+			(SELECT `+columns+` FROM `+s.table+` ORDER BY embedding <=> $1::vector LIMIT $2)
+			UNION ALL
+			(SELECT `+columns+` FROM `+s.table+` WHERE id = ANY($3))`,
+			db.Vector(embedding), candidatesPerList, lexicalIDs)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
 	}
@@ -265,7 +328,9 @@ func (s *Searcher) vectorSearch(ctx context.Context, embedding []float32, lexica
 
 // rank scores the candidates and returns them best first. With threshold,
 // it leaves out those that aren't results for the query (see isResult).
-func rank(candidates []candidate, now time.Time, threshold bool) []Result {
+// With keywordOnly, the candidates have no similarity to the query, and
+// their relevance is their keyword score alone.
+func rank(candidates []candidate, now time.Time, threshold, keywordOnly bool) []Result {
 	var bestLexical, bestSemantic float64
 	for _, c := range candidates {
 		bestLexical = math.Max(bestLexical, c.lexicalRank)
@@ -285,6 +350,9 @@ func rank(candidates []candidate, now time.Time, threshold bool) []Result {
 			scores.Lexical = c.lexicalRank / bestLexical
 		}
 		scores.Relevance = semanticWeight*scores.Semantic + lexicalWeight*scores.Lexical
+		if keywordOnly {
+			scores.Relevance = scores.Lexical
+		}
 		results = append(results, Result{
 			Title:       c.title,
 			URL:         c.url,

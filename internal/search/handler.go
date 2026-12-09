@@ -17,8 +17,11 @@ const (
 )
 
 type response struct {
-	Query   string   `json:"query"`
-	Results []Result `json:"results"`
+	Query string `json:"query"`
+	// Degraded is true when the query couldn't be embedded: the results
+	// are the keyword matches only.
+	Degraded bool     `json:"degraded"`
+	Results  []Result `json:"results"`
 }
 
 // Handler serves GET /search?q=...&limit=..., answering with JSON.
@@ -43,13 +46,13 @@ func Handler(s *Searcher) http.Handler {
 		defer cancel()
 
 		start := time.Now()
-		results, err := s.Search(ctx, query, limit)
+		results, degraded, err := s.Search(ctx, query, limit)
 		if err != nil {
 			slog.Error("search failed", "query", query, "err", err)
 			http.Error(w, "search failed", http.StatusBadGateway)
 			return
 		}
-		slog.Info("search", "query", query, "results", len(results), "took", time.Since(start).Round(time.Millisecond))
+		slog.Info("search", "query", query, "results", len(results), "degraded", degraded, "took", time.Since(start).Round(time.Millisecond))
 
 		if results == nil {
 			results = []Result{}
@@ -57,6 +60,6 @@ func Handler(s *Searcher) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(response{Query: query, Results: results})
+		_ = enc.Encode(response{Query: query, Degraded: degraded, Results: results})
 	})
 }

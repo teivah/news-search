@@ -83,7 +83,7 @@ func TestRank(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := rank(tt.candidates, now, true)
+			got := rank(tt.candidates, now, true, false)
 			if len(got) != len(tt.want) {
 				t.Fatalf("got %d results, want %d", len(got), len(tt.want))
 			}
@@ -93,6 +93,23 @@ func TestRank(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRankKeywordOnly(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	candidates := []candidate{
+		{title: "weak match", lexicalRank: 0.2, publishedAt: now},
+		{title: "best match", lexicalRank: 0.8, publishedAt: now},
+	}
+
+	got := rank(candidates, now, true, true)
+
+	if len(got) != 2 || got[0].Title != "best match" {
+		t.Fatalf("got %d results, first %q; want both, best match first", len(got), got[0].Title)
+	}
+	if got[0].Scores.Relevance != 1 {
+		t.Errorf("best match's relevance = %.2f, want 1: its keyword score alone", got[0].Scores.Relevance)
 	}
 }
 

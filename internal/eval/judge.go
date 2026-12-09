@@ -214,7 +214,7 @@ func storyPairs(ctx context.Context, pool *pgxpool.Pool, searcher *search.Search
 			return nil, err
 		}
 
-		results, err := searcher.Search(ctx, q.Query, topK)
+		results, _, err := searcher.Search(ctx, q.Query, topK)
 		if err != nil {
 			return nil, fmt.Errorf("search %q: %w", q.Query, err)
 		}
