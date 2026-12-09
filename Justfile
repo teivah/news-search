@@ -16,7 +16,7 @@ ingest *args:
 serve *args:
     go run . serve {{args}}
 
-# Score the search on the frozen corpus; `just eval -v` lists each query's results, `just eval -ungrouped` scores it without story grouping.
+# Score the search on the frozen corpus; `just eval -v` lists each query's results, `just eval -ungrouped` scores it without story grouping, `just eval -keyword-only` as when Voyage is down.
 eval *args:
     go run . eval {{args}}
 
