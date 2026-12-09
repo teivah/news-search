@@ -1,0 +1,370 @@
+{
+  "captured_at": "2026-12-09T09:20:53Z",
+  "feeds": [
+    {
+      "source": "9to5Mac",
+      "url": "https://9to5mac.com/feed/",
+      "file": "feeds/01.xml.gz"
+    },
+    {
+      "source": "ABC News",
+      "url": "https://abcnews.go.com/abcnews/topstories",
+      "file": "feeds/02.xml.gz"
+    },
+    {
+      "source": "Al Jazeera",
+      "url": "https://www.aljazeera.com/xml/rss/all.xml",
+      "file": "feeds/03.xml.gz"
+    },
+    {
+      "source": "Android Police",
+      "url": "https://www.androidpolice.com/feed/",
+      "file": "feeds/04.xml.gz"
+    },
+    {
+      "source": "AppleInsider",
+      "url": "https://appleinsider.com/rss/news/",
+      "file": "feeds/05.xml.gz"
+    },
+    {
+      "source": "Ars Technica",
+      "url": "https://feeds.arstechnica.com/arstechnica/index",
+      "file": "feeds/06.xml.gz"
+    },
+    {
+      "source": "BBC News",
+      "url": "https://feeds.bbci.co.uk/news/rss.xml",
+      "file": "feeds/07.xml.gz"
+    },
+    {
+      "source": "BBC News",
+      "url": "https://feeds.bbci.co.uk/news/world/rss.xml",
+      "file": "feeds/08.xml.gz"
+    },
+    {
+      "source": "BBC News",
+      "url": "https://feeds.bbci.co.uk/news/politics/rss.xml",
+      "file": "feeds/09.xml.gz"
+    },
+    {
+      "source": "BBC News",
+      "url": "https://feeds.bbci.co.uk/news/business/rss.xml",
+      "file": "feeds/10.xml.gz"
+    },
+    {
+      "source": "BBC News",
+      "url": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+      "file": "feeds/11.xml.gz"
+    },
+    {
+      "source": "BBC News",
+      "url": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+      "file": "feeds/12.xml.gz"
+    },
+    {
+      "source": "BBC News",
+      "url": "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml",
+      "file": "feeds/13.xml.gz"
+    },
+    {
+      "source": "BBC Sport",
+      "url": "https://feeds.bbci.co.uk/sport/rss.xml",
+      "file": "feeds/14.xml.gz"
+    },
+    {
+      "source": "CBS News",
+      "url": "https://www.cbsnews.com/latest/rss/main",
+      "file": "feeds/15.xml.gz"
+    },
+    {
+      "source": "CBS Sports",
+      "url": "https://www.cbssports.com/rss/headlines/",
+      "file": "feeds/16.xml.gz"
+    },
+    {
+      "source": "CBS Sports",
+      "url": "https://www.cbssports.com/rss/headlines/nba/",
+      "file": "feeds/17.xml.gz"
+    },
+    {
+      "source": "CNBC",
+      "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html",
+      "file": "feeds/18.xml.gz"
+    },
+    {
+      "source": "CNET",
+      "url": "https://www.cnet.com/rss/news/",
+      "file": "feeds/19.xml.gz"
+    },
+    {
+      "source": "Deutsche Welle",
+      "url": "https://rss.dw.com/rdf/rss-en-all",
+      "file": "feeds/20.xml.gz"
+    },
+    {
+      "source": "Engadget",
+      "url": "https://www.engadget.com/rss.xml",
+      "file": "feeds/21.xml.gz"
+    },
+    {
+      "source": "Eurogamer",
+      "url": "https://www.eurogamer.net/feed",
+      "file": "feeds/22.xml.gz"
+    },
+    {
+      "source": "Euronews",
+      "url": "https://www.euronews.com/rss",
+      "file": "feeds/23.xml.gz"
+    },
+    {
+      "source": "Fortune",
+      "url": "https://fortune.com/feed/",
+      "file": "feeds/24.xml.gz"
+    },
+    {
+      "source": "Fox News",
+      "url": "https://moxie.foxnews.com/google-publisher/world.xml",
+      "file": "feeds/25.xml.gz"
+    },
+    {
+      "source": "Fox News",
+      "url": "https://moxie.foxnews.com/google-publisher/politics.xml",
+      "file": "feeds/26.xml.gz"
+    },
+    {
+      "source": "Fox News",
+      "url": "https://moxie.foxnews.com/google-publisher/tech.xml",
+      "file": "feeds/27.xml.gz"
+    },
+    {
+      "source": "France 24",
+      "url": "https://www.france24.com/en/rss",
+      "file": "feeds/28.xml.gz"
+    },
+    {
+      "source": "Inside Climate News",
+      "url": "https://insideclimatenews.org/news/feed/",
+      "file": "feeds/30.xml.gz"
+    },
+    {
+      "source": "Kotaku",
+      "url": "https://kotaku.com/feed",
+      "file": "feeds/31.xml.gz"
+    },
+    {
+      "source": "MacRumors",
+      "url": "https://feeds.macrumors.com/MacRumors-All",
+      "file": "feeds/32.xml.gz"
+    },
+    {
+      "source": "MarketWatch",
+      "url": "https://feeds.content.dowjones.io/public/rss/mw_topstories",
+      "file": "feeds/33.xml.gz"
+    },
+    {
+      "source": "Mashable",
+      "url": "https://mashable.com/feeds/rss/all",
+      "file": "feeds/34.xml.gz"
+    },
+    {
+      "source": "NBC News",
+      "url": "https://feeds.nbcnews.com/nbcnews/public/world",
+      "file": "feeds/35.xml.gz"
+    },
+    {
+      "source": "NBC News",
+      "url": "https://feeds.nbcnews.com/nbcnews/public/politics",
+      "file": "feeds/36.xml.gz"
+    },
+    {
+      "source": "NBC News",
+      "url": "https://feeds.nbcnews.com/nbcnews/public/business",
+      "file": "feeds/37.xml.gz"
+    },
+    {
+      "source": "NPR",
+      "url": "https://feeds.npr.org/1001/rss.xml",
+      "file": "feeds/38.xml.gz"
+    },
+    {
+      "source": "NPR",
+      "url": "https://feeds.npr.org/1128/rss.xml",
+      "file": "feeds/39.xml.gz"
+    },
+    {
+      "source": "PBS News",
+      "url": "https://www.pbs.org/newshour/feeds/rss/headlines",
+      "file": "feeds/40.xml.gz"
+    },
+    {
+      "source": "PC Gamer",
+      "url": "https://www.pcgamer.com/feeds.xml",
+      "file": "feeds/41.xml.gz"
+    },
+    {
+      "source": "Polygon",
+      "url": "https://www.polygon.com/feed/",
+      "file": "feeds/42.xml.gz"
+    },
+    {
+      "source": "RFI",
+      "url": "https://www.rfi.fr/en/rss",
+      "file": "feeds/43.xml.gz"
+    },
+    {
+      "source": "Rock Paper Shotgun",
+      "url": "https://www.rockpapershotgun.com/feed",
+      "file": "feeds/44.xml.gz"
+    },
+    {
+      "source": "Sky News",
+      "url": "https://feeds.skynews.com/feeds/rss/home.xml",
+      "file": "feeds/45.xml.gz"
+    },
+    {
+      "source": "Sky Sports",
+      "url": "https://www.skysports.com/rss/12040",
+      "file": "feeds/46.xml.gz"
+    },
+    {
+      "source": "Sports Illustrated",
+      "url": "https://www.si.com/feed",
+      "file": "feeds/47.xml.gz"
+    },
+    {
+      "source": "TechCrunch",
+      "url": "https://techcrunch.com/feed/",
+      "file": "feeds/48.xml.gz"
+    },
+    {
+      "source": "TechRadar",
+      "url": "https://www.techradar.com/feeds.xml",
+      "file": "feeds/49.xml.gz"
+    },
+    {
+      "source": "The Christian Science Monitor",
+      "url": "https://rss.csmonitor.com/feeds/world",
+      "file": "feeds/50.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/world/rss",
+      "file": "feeds/51.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/politics/rss",
+      "file": "feeds/52.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/us-news/us-politics/rss",
+      "file": "feeds/53.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/business/rss",
+      "file": "feeds/54.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/technology/rss",
+      "file": "feeds/55.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/science/rss",
+      "file": "feeds/56.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/sport/rss",
+      "file": "feeds/57.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/uk/culture/rss",
+      "file": "feeds/58.xml.gz"
+    },
+    {
+      "source": "The Guardian",
+      "url": "https://www.theguardian.com/tv-and-radio/rss",
+      "file": "feeds/59.xml.gz"
+    },
+    {
+      "source": "The Independent",
+      "url": "https://www.independent.co.uk/news/world/rss",
+      "file": "feeds/60.xml.gz"
+    },
+    {
+      "source": "The Independent",
+      "url": "https://www.independent.co.uk/news/business/rss",
+      "file": "feeds/61.xml.gz"
+    },
+    {
+      "source": "The Independent",
+      "url": "https://www.independent.co.uk/news/science/rss",
+      "file": "feeds/62.xml.gz"
+    },
+    {
+      "source": "The Independent",
+      "url": "https://www.independent.co.uk/news/health/rss",
+      "file": "feeds/63.xml.gz"
+    },
+    {
+      "source": "The Independent",
+      "url": "https://www.independent.co.uk/sport/rss",
+      "file": "feeds/64.xml.gz"
+    },
+    {
+      "source": "The Independent",
+      "url": "https://www.independent.co.uk/sport/football/rss",
+      "file": "feeds/65.xml.gz"
+    },
+    {
+      "source": "The New York Times",
+      "url": "https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml",
+      "file": "feeds/66.xml.gz"
+    },
+    {
+      "source": "The New York Times",
+      "url": "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
+      "file": "feeds/67.xml.gz"
+    },
+    {
+      "source": "The New York Times",
+      "url": "https://rss.nytimes.com/services/xml/rss/nyt/Business.xml",
+      "file": "feeds/68.xml.gz"
+    },
+    {
+      "source": "The New York Times",
+      "url": "https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml",
+      "file": "feeds/69.xml.gz"
+    },
+    {
+      "source": "The Verge",
+      "url": "https://www.theverge.com/rss/index.xml",
+      "file": "feeds/70.xml.gz"
+    },
+    {
+      "source": "Variety",
+      "url": "https://variety.com/feed/",
+      "file": "feeds/71.xml.gz"
+    },
+    {
+      "source": "Variety",
+      "url": "https://variety.com/v/tv/feed/",
+      "file": "feeds/72.xml.gz"
+    },
+    {
+      "source": "Wired",
+      "url": "https://www.wired.com/feed/rss",
+      "file": "feeds/73.xml.gz"
+    },
+    {
+      "source": "Yahoo Sports",
+      "url": "https://sports.yahoo.com/rss/",
+      "file": "feeds/74.xml.gz"
+    }
+  ]
+}

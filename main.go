@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,7 +20,9 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/teivah/news-search/internal/db"
+	"github.com/teivah/news-search/internal/eval"
 	"github.com/teivah/news-search/internal/ingest"
+	"github.com/teivah/news-search/internal/jev"
 	"github.com/teivah/news-search/internal/search"
 	"github.com/teivah/news-search/internal/voyage"
 )
@@ -33,7 +36,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: news-search ingest [-interval 2m] | serve [-addr :8080]")
+		return fmt.Errorf("usage: news-search ingest [-interval 2m] | serve [-addr :8080] | eval [capture|judge] [-dir eval] [-v]")
 	}
 	_ = godotenv.Load()
 
@@ -45,6 +48,8 @@ func run() error {
 		return runIngest(ctx, os.Args[2:])
 	case "serve":
 		return runServe(ctx, os.Args[2:])
+	case "eval":
+		return runEval(ctx, os.Args[2:])
 	default:
 		return fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -97,6 +102,45 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// runEval runs the evaluation on the frozen corpus, or one of the two
+// steps that prepare it: `eval capture` freezes the feeds, `eval judge`
+// grades the queries' candidate articles with Jev.
+func runEval(ctx context.Context, args []string) error {
+	step := "run"
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		step, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet("eval", flag.ExitOnError)
+	dir := fs.String("dir", "eval", "directory holding the captured feeds, the queries and the grades")
+	verbose := fs.Bool("v", false, "list each query's results")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	if step == "capture" {
+		return eval.Capture(ctx, *dir)
+	}
+
+	pool, embedder, err := dependencies(ctx)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	switch step {
+	case "run":
+		return eval.Run(ctx, pool, embedder, *dir, *verbose, os.Stdout)
+	case "judge":
+		jevKey, err := env("JEV_API_KEY")
+		if err != nil {
+			return err
+		}
+		return eval.Judge(ctx, pool, embedder, jev.NewClient(jevKey), *dir)
+	default:
+		return fmt.Errorf("unknown eval step %q", step)
+	}
 }
 
 // dependencies opens what both commands need: Postgres and Voyage.

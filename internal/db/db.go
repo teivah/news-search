@@ -11,6 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// The tables holding articles: the live one ingest fills, and eval's
+// frozen corpus, which has the same columns.
+const (
+	Articles     = "articles"
+	EvalArticles = "eval_articles"
+)
+
 //go:embed schema.sql
 var schema string
 

@@ -1,0 +1,70 @@
+package eval
+
+import (
+	"math"
+	"testing"
+
+	"github.com/teivah/news-search/internal/search"
+)
+
+func TestNDCG(t *testing.T) {
+	grades := map[string]float64{"best": 3, "good": 2, "poor": 0}
+	results := func(urls ...string) []search.Result {
+		out := make([]search.Result, len(urls))
+		for i, u := range urls {
+			out[i] = search.Result{URL: u}
+		}
+		return out
+	}
+
+	tests := []struct {
+		name       string
+		results    []search.Result
+		want       float64
+		wantGraded int
+	}{
+		{
+			name:       "the graded articles from best to worst score 1",
+			results:    results("best", "good", "poor"),
+			want:       1,
+			wantGraded: 3,
+		},
+		{
+			// (2 + 3/log2(3)) / (3 + 2/log2(3))
+			name:       "a better article below a worse one scores less",
+			results:    results("good", "best"),
+			want:       0.9134,
+			wantGraded: 2,
+		},
+		{
+			// 3 / (3 + 2/log2(3))
+			name:       "a missing good article scores less",
+			results:    results("best"),
+			want:       0.7039,
+			wantGraded: 1,
+		},
+		{
+			// (0 + 3/log2(3)) / (3 + 2/log2(3))
+			name:       "an ungraded result counts as 0 and isn't counted as graded",
+			results:    results("unknown", "best"),
+			want:       0.4441,
+			wantGraded: 1,
+		},
+		{
+			name:    "no result scores 0",
+			results: nil,
+			want:    0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, graded := ndcg(tt.results, grades)
+			if math.Abs(got-tt.want) > 0.0001 {
+				t.Errorf("ndcg = %.4f, want %.4f", got, tt.want)
+			}
+			if graded != tt.wantGraded {
+				t.Errorf("graded = %d, want %d", graded, tt.wantGraded)
+			}
+		})
+	}
+}

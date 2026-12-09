@@ -3,9 +3,12 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +28,8 @@ const (
 
 	feedConcurrency = 32
 	feedTimeout     = 20 * time.Second
+	// maxFeedBytes caps a feed's size; the largest in Sources is about 1 MB.
+	maxFeedBytes = 16 << 20
 	// embedBatch is how many articles go to Voyage, then to Postgres, at
 	// once. A failed batch stores nothing, so its articles are still new on
 	// the next pass.
@@ -33,6 +38,8 @@ const (
 	// in their description.
 	maxSummaryRunes = 1000
 )
+
+var httpClient = &http.Client{Timeout: feedTimeout}
 
 type Embedder interface {
 	Embed(ctx context.Context, inputType string, inputs []string) ([][]float32, error)
@@ -68,33 +75,20 @@ func pass(ctx context.Context, pool *pgxpool.Pool, embedder Embedder) error {
 	start := time.Now()
 	articles := fetchAll(ctx, Sources, start)
 
-	fresh, err := unknown(ctx, pool, articles)
+	stored, _, err := Store(ctx, pool, embedder, db.Articles, articles)
 	if err != nil {
-		return fmt.Errorf("look up known urls: %w", err)
-	}
-
-	stored := 0
-	for len(fresh) > 0 {
-		batch := fresh[:min(embedBatch, len(fresh))]
-		fresh = fresh[len(batch):]
-		if err := store(ctx, pool, embedder, batch); err != nil {
-			slog.Error("batch failed, its articles wait for the next pass", "articles", len(batch), "err", err)
-			continue
-		}
-		stored += len(batch)
+		return err
 	}
 	slog.Info("ingest pass done", "fetched", len(articles), "stored", stored, "took", time.Since(start).Round(time.Millisecond))
 	return nil
 }
 
 // fetchAll fetches every source, at most feedConcurrency at a time, and
-// returns their articles with each URL once. A failing feed is logged and
-// skipped.
+// returns their articles. A failing feed is logged and skipped.
 func fetchAll(ctx context.Context, sources []Source, now time.Time) []Article {
 	var (
 		mu       sync.Mutex
 		articles []Article
-		seen     = make(map[string]bool)
 		wg       sync.WaitGroup
 		sem      = make(chan struct{}, feedConcurrency)
 	)
@@ -105,38 +99,53 @@ func fetchAll(ctx context.Context, sources []Source, now time.Time) []Article {
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			items, err := fetchFeed(ctx, src, now)
-			if err != nil {
-				slog.Warn("feed failed", "source", src.Name, "url", src.URL, "err", err)
-				return
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			for _, a := range items {
-				if !seen[a.URL] {
-					seen[a.URL] = true
-					articles = append(articles, a)
+			body, err := Download(ctx, src.URL)
+			if err == nil {
+				var items []Article
+				if items, err = Parse(src, bytes.NewReader(body), now); err == nil {
+					mu.Lock()
+					articles = append(articles, items...)
+					mu.Unlock()
+					return
 				}
 			}
+			slog.Warn("feed failed", "source", src.Name, "url", src.URL, "err", err)
 		}()
 	}
 	wg.Wait()
 	return articles
 }
 
-func fetchFeed(ctx context.Context, src Source, now time.Time) ([]Article, error) {
+// Download returns the feed at url, as served.
+func Download(ctx context.Context, url string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, feedTimeout)
 	defer cancel()
 
-	parser := gofeed.NewParser()
-	parser.UserAgent = userAgent
-	feed, err := parser.ParseURLWithContext(src.URL, ctx)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("User-Agent", userAgent)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
+}
 
-	articles := make([]Article, 0, len(feed.Items))
-	for _, item := range feed.Items {
+// Parse reads an RSS/Atom feed and returns its articles. now is the time
+// they were discovered, which dates an article whose feed doesn't.
+func Parse(src Source, feed io.Reader, now time.Time) ([]Article, error) {
+	parsed, err := gofeed.NewParser().Parse(feed)
+	if err != nil {
+		return nil, err
+	}
+	articles := make([]Article, 0, len(parsed.Items))
+	for _, item := range parsed.Items {
 		if a, ok := toArticle(src, item, now); ok {
 			articles = append(articles, a)
 		}
@@ -195,13 +204,36 @@ func truncate(s string, maxRunes int) string {
 	return string([]rune(s)[:maxRunes])
 }
 
-// unknown returns the articles whose URL isn't stored yet.
-func unknown(ctx context.Context, pool *pgxpool.Pool, articles []Article) ([]Article, error) {
+// Store embeds and inserts into table the articles whose URL it doesn't
+// hold yet, each URL once, in batches of embedBatch. It returns how many
+// it stored and how many it couldn't: a batch that fails is logged and
+// left out, so its articles are new again the next time.
+func Store(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, table string, articles []Article) (stored, failed int, err error) {
+	fresh, err := unknown(ctx, pool, table, articles)
+	if err != nil {
+		return 0, 0, fmt.Errorf("look up known urls: %w", err)
+	}
+	for len(fresh) > 0 {
+		batch := fresh[:min(embedBatch, len(fresh))]
+		fresh = fresh[len(batch):]
+		if err := storeBatch(ctx, pool, embedder, table, batch); err != nil {
+			slog.Error("batch failed", "articles", len(batch), "err", err)
+			failed += len(batch)
+			continue
+		}
+		stored += len(batch)
+	}
+	return stored, failed, nil
+}
+
+// unknown returns the articles whose URL table doesn't hold yet, each URL
+// once.
+func unknown(ctx context.Context, pool *pgxpool.Pool, table string, articles []Article) ([]Article, error) {
 	urls := make([]string, len(articles))
 	for i, a := range articles {
 		urls[i] = a.URL
 	}
-	rows, err := pool.Query(ctx, `SELECT url FROM articles WHERE url = ANY($1)`, urls)
+	rows, err := pool.Query(ctx, `SELECT url FROM `+table+` WHERE url = ANY($1)`, urls)
 	if err != nil {
 		return nil, err
 	}
@@ -209,23 +241,24 @@ func unknown(ctx context.Context, pool *pgxpool.Pool, articles []Article) ([]Art
 	if err != nil {
 		return nil, err
 	}
-	isKnown := make(map[string]bool, len(known))
+	seen := make(map[string]bool, len(known))
 	for _, u := range known {
-		isKnown[u] = true
+		seen[u] = true
 	}
 
 	var fresh []Article
 	for _, a := range articles {
-		if !isKnown[a.URL] {
+		if !seen[a.URL] {
+			seen[a.URL] = true
 			fresh = append(fresh, a)
 		}
 	}
 	return fresh, nil
 }
 
-// store embeds a batch and inserts it. Nothing is inserted unless the
-// whole batch was embedded.
-func store(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, articles []Article) error {
+// storeBatch embeds a batch and inserts it. Nothing is inserted unless
+// the whole batch was embedded.
+func storeBatch(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, table string, articles []Article) error {
 	inputs := make([]string, len(articles))
 	for i, a := range articles {
 		inputs[i] = a.Title + "\n" + a.Summary
@@ -238,7 +271,7 @@ func store(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, articles 
 	batch := &pgx.Batch{}
 	for i, a := range articles {
 		batch.Queue(`
-			INSERT INTO articles (url, source, title, summary, published_at, embedding)
+			INSERT INTO `+table+` (url, source, title, summary, published_at, embedding)
 			VALUES ($1, $2, $3, $4, $5, $6::vector)
 			ON CONFLICT (url) DO NOTHING`,
 			a.URL, a.Source, a.Title, a.Summary, a.PublishedAt, db.Vector(embeddings[i]))

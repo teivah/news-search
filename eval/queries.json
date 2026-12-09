@@ -1,0 +1,44 @@
+[
+  {"query": "AfD state government Germany", "type": "breaking"},
+  {"query": "ChatGPT Canada school shooting", "type": "breaking"},
+  {"query": "Anthropic Claude encryption", "type": "breaking"},
+  {"query": "government shutdown", "type": "breaking"},
+  {"query": "North Korea missile launch", "type": "breaking"},
+  {"query": "Champions League results", "type": "breaking"},
+
+  {"query": "Ukraine war", "type": "ongoing"},
+  {"query": "Iran sanctions", "type": "ongoing"},
+  {"query": "Hezbollah Lebanon", "type": "ongoing"},
+  {"query": "Ebola outbreak", "type": "ongoing"},
+  {"query": "interest rates", "type": "ongoing"},
+
+  {"query": "climate change", "type": "background"},
+  {"query": "data centers", "type": "background"},
+  {"query": "space telescope", "type": "background"},
+  {"query": "measles", "type": "background"},
+
+  {"query": "far-right party takes power in a German region", "type": "paraphrase"},
+  {"query": "chatbot helped a teenager plan an attack on a school", "type": "paraphrase"},
+  {"query": "artificial intelligence company restricts hacking research", "type": "paraphrase"},
+  {"query": "central bank raises borrowing costs", "type": "paraphrase"},
+  {"query": "hackers hit a supermarket chain", "type": "paraphrase"},
+  {"query": "carmaker cutting thousands of jobs", "type": "paraphrase"},
+
+  {"query": "Jensen Huang", "type": "name"},
+  {"query": "Bellingham", "type": "name"},
+  {"query": "Lululemon", "type": "name"},
+  {"query": "GTA 6", "type": "name"},
+  {"query": "Declan Rice", "type": "name"},
+
+  {"query": "NBA", "type": "broad"},
+  {"query": "AI", "type": "broad"},
+  {"query": "football", "type": "broad"},
+  {"query": "Trump", "type": "broad"},
+  {"query": "Apple", "type": "broad"},
+
+  {"query": "Tour de France stage winner", "type": "no-answer"},
+  {"query": "banana bread recipe", "type": "no-answer"},
+  {"query": "asdkjqwe zzxy", "type": "no-answer"},
+  {"query": "papal conclave", "type": "no-answer"},
+  {"query": "Iceland volcano eruption", "type": "no-answer"}
+]

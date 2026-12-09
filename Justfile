@@ -16,6 +16,18 @@ ingest *args:
 serve *args:
     go run . serve {{args}}
 
+# Score the search on the frozen corpus; `just eval -v` lists each query's results.
+eval *args:
+    go run . eval {{args}}
+
+# Freeze the feeds as they are now under eval/feeds, replacing the earlier capture.
+eval_capture:
+    go run . eval capture
+
+# Grade with Jev the query-article pairs that have no grade yet (needs JEV_API_KEY).
+eval_judge:
+    go run . eval judge
+
 # Open psql on the database.
 psql:
     psql "$DATABASE_URL"

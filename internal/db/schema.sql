@@ -17,3 +17,12 @@ CREATE TABLE IF NOT EXISTS articles (
 
 CREATE INDEX IF NOT EXISTS articles_tsv_idx ON articles USING gin (tsv);
 CREATE INDEX IF NOT EXISTS articles_embedding_idx ON articles USING hnsw (embedding vector_cosine_ops);
+
+-- Eval's frozen corpus: the same columns and indexes as articles, loaded
+-- from the feeds captured under eval/feeds.
+CREATE TABLE IF NOT EXISTS eval_articles (LIKE articles INCLUDING ALL);
+
+-- Which capture eval_articles holds: at most one row.
+CREATE TABLE IF NOT EXISTS eval_corpus (
+    captured_at timestamptz NOT NULL
+);

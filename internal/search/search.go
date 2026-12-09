@@ -46,11 +46,19 @@ type Embedder interface {
 type Searcher struct {
 	pool     *pgxpool.Pool
 	embedder Embedder
+	table    string
 	now      func() time.Time
 }
 
+// New returns a Searcher over the live articles, as of now.
 func New(pool *pgxpool.Pool, embedder Embedder) *Searcher {
-	return &Searcher{pool: pool, embedder: embedder, now: time.Now}
+	return NewOver(pool, embedder, db.Articles, time.Now)
+}
+
+// NewOver returns a Searcher over the articles in table, as of now():
+// eval searches its frozen corpus as of the time it was captured.
+func NewOver(pool *pgxpool.Pool, embedder Embedder, table string, now func() time.Time) *Searcher {
+	return &Searcher{pool: pool, embedder: embedder, table: table, now: now}
 }
 
 type Result struct {
@@ -86,11 +94,58 @@ type candidate struct {
 	lexicalRank float64
 }
 
-// Search returns the limit best articles for query. The keyword search
-// runs while Voyage embeds the query; the vector search follows, and also
-// measures the keyword search's articles against the query, so every
-// candidate has both scores.
+// Search returns the limit best articles for query.
 func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]Result, error) {
+	candidates, err := s.candidates(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	results := rank(candidates, s.now(), true)
+	return results[:min(limit, len(results))], nil
+}
+
+// Pool returns the articles worth judging for query: the perList best by
+// keyword score, by similarity and by final score, with no threshold, so
+// a judgment exists for what a change to the ranking is likely to surface.
+func (s *Searcher) Pool(ctx context.Context, query string, perList int) ([]Result, error) {
+	candidates, err := s.candidates(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	results := rank(candidates, s.now(), false)
+
+	var pool []Result
+	seen := make(map[string]bool)
+	add := func(better func(a, b Result) bool, eligible func(Result) bool) {
+		sorted := append([]Result(nil), results...)
+		sort.SliceStable(sorted, func(i, j int) bool { return better(sorted[i], sorted[j]) })
+		taken := 0
+		for _, r := range sorted {
+			if taken == perList {
+				break
+			}
+			if !eligible(r) {
+				continue
+			}
+			taken++
+			if !seen[r.URL] {
+				seen[r.URL] = true
+				pool = append(pool, r)
+			}
+		}
+	}
+	all := func(Result) bool { return true }
+	add(func(a, b Result) bool { return a.Score > b.Score }, all)
+	add(func(a, b Result) bool { return a.Scores.Semantic > b.Scores.Semantic }, all)
+	add(func(a, b Result) bool { return a.Scores.Lexical > b.Scores.Lexical }, func(r Result) bool { return r.Scores.Lexical > 0 })
+	return pool, nil
+}
+
+// candidates returns the articles either search finds for query. The
+// keyword search runs while Voyage embeds the query; the vector search
+// follows, and also measures the keyword search's articles against the
+// query, so every candidate has both scores.
+func (s *Searcher) candidates(ctx context.Context, query string) ([]candidate, error) {
 	var (
 		lexical   map[int64]float64
 		embedding []float32
@@ -113,11 +168,7 @@ func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]Resul
 		return nil, err
 	}
 
-	candidates, err := s.vectorSearch(ctx, embedding, lexical)
-	if err != nil {
-		return nil, err
-	}
-	return rank(candidates, s.now(), limit), nil
+	return s.vectorSearch(ctx, embedding, lexical)
 }
 
 // lexicalSearch returns the keyword score of the candidatesPerList
@@ -125,7 +176,7 @@ func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]Resul
 func (s *Searcher) lexicalSearch(ctx context.Context, query string) (map[int64]float64, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT a.id, ts_rank_cd(a.tsv, q) AS rank
-		FROM articles a, websearch_to_tsquery('english', $1) q
+		FROM `+s.table+` a, websearch_to_tsquery('english', $1) q
 		WHERE a.tsv @@ q
 		ORDER BY rank DESC
 		LIMIT $2`, query, candidatesPerList)
@@ -159,9 +210,9 @@ func (s *Searcher) vectorSearch(ctx context.Context, embedding []float32, lexica
 
 	const columns = `id, title, url, source, summary, published_at, 1 - (embedding <=> $1::vector)`
 	rows, err := s.pool.Query(ctx, `
-		(SELECT `+columns+` FROM articles ORDER BY embedding <=> $1::vector LIMIT $2)
+		(SELECT `+columns+` FROM `+s.table+` ORDER BY embedding <=> $1::vector LIMIT $2)
 		UNION ALL
-		(SELECT `+columns+` FROM articles WHERE id = ANY($3))`,
+		(SELECT `+columns+` FROM `+s.table+` WHERE id = ANY($3))`,
 		db.Vector(embedding), candidatesPerList, lexicalIDs)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
@@ -189,9 +240,10 @@ func (s *Searcher) vectorSearch(ctx context.Context, embedding []float32, lexica
 	return candidates, nil
 }
 
-// rank scores the candidates and returns the limit best, best first,
-// leaving out those matching no keyword and less similar than minSemantic.
-func rank(candidates []candidate, now time.Time, limit int) []Result {
+// rank scores the candidates and returns them best first. With threshold,
+// it leaves out those matching no keyword and less similar than
+// minSemantic.
+func rank(candidates []candidate, now time.Time, threshold bool) []Result {
 	var bestLexical float64
 	for _, c := range candidates {
 		bestLexical = math.Max(bestLexical, c.lexicalRank)
@@ -199,7 +251,7 @@ func rank(candidates []candidate, now time.Time, limit int) []Result {
 
 	results := make([]Result, 0, len(candidates))
 	for _, c := range candidates {
-		if c.lexicalRank == 0 && c.semantic < minSemantic {
+		if threshold && c.lexicalRank == 0 && c.semantic < minSemantic {
 			continue
 		}
 		scores := Scores{
@@ -222,7 +274,7 @@ func rank(candidates []candidate, now time.Time, limit int) []Result {
 	}
 
 	sort.SliceStable(results, func(i, j int) bool { return results[i].Score > results[j].Score })
-	return results[:min(limit, len(results))]
+	return results
 }
 
 // freshness is 1 for an article just published and halves every
