@@ -35,6 +35,12 @@ const (
 	// table that holds nothing on the query.
 	minSemantic = 0.4
 
+	// storySimilarity is the cosine similarity from which two articles are
+	// the same story told twice: the lower-scored one is folded under the
+	// other as related coverage. On pairs from different publishers, every
+	// sampled pair at 0.85 or above was the same story; below, some aren't.
+	storySimilarity = 0.85
+
 	// freshness is 1 at publication and halves every freshnessHalfLife.
 	freshnessHalfLife = 12 * time.Hour
 )
@@ -69,6 +75,19 @@ type Result struct {
 	PublishedAt time.Time `json:"published_at"`
 	Score       float64   `json:"score"`
 	Scores      Scores    `json:"scores"`
+	// Related are the other articles telling this result's story, best
+	// score first: the result is the best-scored of them all.
+	Related []Related `json:"related"`
+
+	embedding []float32
+}
+
+// Related is an article folded under a result that tells the same story.
+type Related struct {
+	Title       string    `json:"title"`
+	URL         string    `json:"url"`
+	Source      string    `json:"source"`
+	PublishedAt time.Time `json:"published_at"`
 }
 
 // Scores are the parts a result's Score is made of, each between 0 and 1.
@@ -92,16 +111,17 @@ type candidate struct {
 	publishedAt time.Time
 	semantic    float64
 	lexicalRank float64
+	embedding   []float32
 }
 
-// Search returns the limit best articles for query.
+// Search returns the limit best stories for query: each result is a
+// story's best article, with the other articles telling it as Related.
 func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]Result, error) {
 	candidates, err := s.candidates(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	results := rank(candidates, s.now(), true)
-	return results[:min(limit, len(results))], nil
+	return group(rank(candidates, s.now(), true), limit), nil
 }
 
 // Pool returns the articles worth judging for query: the perList best by
@@ -208,7 +228,7 @@ func (s *Searcher) vectorSearch(ctx context.Context, embedding []float32, lexica
 		lexicalIDs = append(lexicalIDs, id)
 	}
 
-	const columns = `id, title, url, source, summary, published_at, 1 - (embedding <=> $1::vector)`
+	const columns = `id, title, url, source, summary, published_at, 1 - (embedding <=> $1::vector), embedding::real[]`
 	rows, err := s.pool.Query(ctx, `
 		(SELECT `+columns+` FROM `+s.table+` ORDER BY embedding <=> $1::vector LIMIT $2)
 		UNION ALL
@@ -224,7 +244,7 @@ func (s *Searcher) vectorSearch(ctx context.Context, embedding []float32, lexica
 	var candidates []candidate
 	for rows.Next() {
 		var c candidate
-		if err := rows.Scan(&c.id, &c.title, &c.url, &c.source, &c.summary, &c.publishedAt, &c.semantic); err != nil {
+		if err := rows.Scan(&c.id, &c.title, &c.url, &c.source, &c.summary, &c.publishedAt, &c.semantic, &c.embedding); err != nil {
 			return nil, fmt.Errorf("vector search: %w", err)
 		}
 		if seen[c.id] {
@@ -270,11 +290,66 @@ func rank(candidates []candidate, now time.Time, threshold bool) []Result {
 			PublishedAt: c.publishedAt,
 			Score:       relevanceWeight*scores.Relevance + freshnessWeight*scores.Freshness,
 			Scores:      scores,
+			Related:     []Related{},
+			embedding:   c.embedding,
 		})
 	}
 
 	sort.SliceStable(results, func(i, j int) bool { return results[i].Score > results[j].Score })
 	return results
+}
+
+// group folds the results, sorted best first, into at most limit stories.
+// A result at least storySimilarity similar to one already kept becomes
+// its Related; any other is kept as a new story while there is room. It
+// is compared to the kept results only, never to their Related, so a
+// story doesn't grow by chaining articles that each resemble the last.
+func group(results []Result, limit int) []Result {
+	var stories []Result
+	for _, r := range results {
+		if i := sameStory(stories, r); i >= 0 {
+			stories[i].Related = append(stories[i].Related, Related{
+				Title:       r.Title,
+				URL:         r.URL,
+				Source:      r.Source,
+				PublishedAt: r.PublishedAt,
+			})
+			continue
+		}
+		if len(stories) < limit {
+			stories = append(stories, r)
+		}
+	}
+	return stories
+}
+
+// sameStory returns the index of the story r tells again, the most
+// similar if several, or -1.
+func sameStory(stories []Result, r Result) int {
+	best, bestSimilarity := -1, storySimilarity
+	for i, s := range stories {
+		if similarity := cosine(s.embedding, r.embedding); similarity >= bestSimilarity {
+			best, bestSimilarity = i, similarity
+		}
+	}
+	return best
+}
+
+// cosine is the cosine similarity of a and b, 0 if either is empty.
+func cosine(a, b []float32) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	var dot, normA, normB float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		normA += float64(a[i]) * float64(a[i])
+		normB += float64(b[i]) * float64(b[i])
+	}
+	if normA == 0 || normB == 0 {
+		return 0
+	}
+	return dot / math.Sqrt(normA*normB)
 }
 
 // freshness is 1 for an article just published and halves every

@@ -44,6 +44,8 @@ type queryScore struct {
 	// NearCopies how many results repeat a story ranked above them.
 	Publishers int
 	NearCopies int
+	// Related is how many articles are folded under the results.
+	Related int
 }
 
 // Run searches the frozen corpus for every query, as of its capture time,
@@ -77,6 +79,9 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 		s.NDCG, s.Graded = ndcg(results, grades[q.Query])
 		s.MedianAge = medianAge(results, manifest.CapturedAt)
 		s.Publishers = publishers(results)
+		for _, r := range results {
+			s.Related += len(r.Related)
+		}
 		if s.NearCopies, err = nearCopies(ctx, pool, results); err != nil {
 			return err
 		}
@@ -219,7 +224,7 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	sort.Strings(types)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tgraded@10\tempty\tmedian age\tpublishers\tnear copies")
+	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tgraded@10\tempty\tmedian age\tpublishers\tnear copies\tfolded")
 	for _, t := range types {
 		if t != NoAnswer {
 			row(tw, t, byType[t])
@@ -249,21 +254,25 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 				grade = fmt.Sprintf("%.1f", g)
 			}
 			fmt.Fprintf(w, "  %2d. [%s] %.2f  %s | %s\n", i+1, grade, r.Score, r.Source, r.Title)
+			for _, rel := range r.Related {
+				fmt.Fprintf(w, "        + %s | %s\n", rel.Source, rel.Title)
+			}
 		}
 	}
 }
 
 // row writes one line of averages over scores. graded@10 is the share of
 // the returned results that have a grade, empty how many queries returned
-// nothing.
+// nothing, folded how many articles a query's results hold as related
+// coverage.
 func row(tw io.Writer, name string, scores []queryScore) {
 	if len(scores) == 0 {
 		return
 	}
 	var (
-		ndcgSum, publishers, copies float64
-		graded, results, empty      int
-		age                         time.Duration
+		ndcgSum, publishers, copies, folded float64
+		graded, results, empty              int
+		age                                 time.Duration
 	)
 	for _, s := range scores {
 		ndcgSum += s.NDCG
@@ -275,13 +284,14 @@ func row(tw io.Writer, name string, scores []queryScore) {
 		age += s.MedianAge
 		publishers += float64(s.Publishers)
 		copies += float64(s.NearCopies)
+		folded += float64(s.Related)
 	}
 	n := float64(len(scores))
 	gradedShare := 0.0
 	if results > 0 {
 		gradedShare = float64(graded) / float64(results)
 	}
-	fmt.Fprintf(tw, "%s\t%d\t%.3f\t%.0f%%\t%d\t%s\t%.1f\t%.1f\n",
+	fmt.Fprintf(tw, "%s\t%d\t%.3f\t%.0f%%\t%d\t%s\t%.1f\t%.1f\t%.1f\n",
 		name, len(scores), ndcgSum/n, 100*gradedShare, empty,
-		(age / time.Duration(len(scores))).Round(time.Minute), publishers/n, copies/n)
+		(age / time.Duration(len(scores))).Round(time.Minute), publishers/n, copies/n, folded/n)
 }

@@ -25,6 +25,9 @@
   .title:hover { text-decoration: underline; }
   .title:visited { color: #681da8; }
   .summary { font-size: 14px; line-height: 1.5; color: #4d5156; margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .related { font-size: 13px; color: #70757a; margin-top: 4px; }
+  .related a { color: #1a0dab; text-decoration: none; }
+  .related a:hover { text-decoration: underline; }
   .scores { font-size: 12px; color: #9aa0a6; margin-top: 4px; font-variant-numeric: tabular-nums; }
 </style>
 </head>
@@ -46,6 +49,7 @@
         <div class="url">{{.URL}}</div>
         <a class="title" href="{{.URL}}">{{.Title}}</a>
         {{if .Summary}}<p class="summary">{{.Summary}}</p>{{end}}
+        {{if .Related}}<div class="related">Also covered by: {{range $i, $r := .Related}}{{if $i}}, {{end}}<a href="{{$r.URL}}" title="{{$r.Title}}">{{$r.Source}}</a>{{end}}</div>{{end}}
         <div class="scores">score {{printf "%.2f" .Score}} · lexical {{printf "%.2f" .Scores.Lexical}} · semantic {{printf "%.2f" .Scores.Semantic}} · freshness {{printf "%.2f" .Scores.Freshness}}</div>
       </li>
       {{end}}

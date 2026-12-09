@@ -62,3 +62,77 @@ func TestRank(t *testing.T) {
 		})
 	}
 }
+
+func TestGroup(t *testing.T) {
+	// Unit vectors: a and aAgain are 0.99 similar, a and aAngle 0.6, and b
+	// is unrelated to all three.
+	var (
+		a      = []float32{1, 0, 0}
+		aAgain = []float32{0.99, 0.141, 0}
+		aAngle = []float32{0.6, 0.8, 0}
+		b      = []float32{0, 0, 1}
+	)
+	result := func(title string, embedding []float32) Result {
+		return Result{Title: title, embedding: embedding}
+	}
+
+	tests := []struct {
+		name    string
+		results []Result
+		limit   int
+		want    map[string][]string // each story's title -> its related titles
+		order   []string
+	}{
+		{
+			name: "an article telling a kept story again is folded under it",
+			results: []Result{
+				result("match report", a),
+				result("other news", b),
+				result("match report, another publisher", aAgain),
+			},
+			limit: 10,
+			order: []string{"match report", "other news"},
+			want:  map[string][]string{"match report": {"match report, another publisher"}},
+		},
+		{
+			name: "another angle on the same event stays its own result",
+			results: []Result{
+				result("match report", a),
+				result("player ratings", aAngle),
+			},
+			limit: 10,
+			order: []string{"match report", "player ratings"},
+		},
+		{
+			name: "the limit counts stories, and a repeat ranked past it is still folded",
+			results: []Result{
+				result("match report", a),
+				result("other news", b),
+				result("match report, another publisher", aAgain),
+			},
+			limit: 1,
+			order: []string{"match report"},
+			want:  map[string][]string{"match report": {"match report, another publisher"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := group(tt.results, tt.limit)
+			if len(got) != len(tt.order) {
+				t.Fatalf("got %d stories, want %d", len(got), len(tt.order))
+			}
+			for i, title := range tt.order {
+				if got[i].Title != title {
+					t.Errorf("story %d = %q, want %q", i, got[i].Title, title)
+				}
+				var related []string
+				for _, r := range got[i].Related {
+					related = append(related, r.Title)
+				}
+				if want := tt.want[title]; len(related) != len(want) || (len(want) > 0 && related[0] != want[0]) {
+					t.Errorf("story %q related = %v, want %v", title, related, want)
+				}
+			}
+		})
+	}
+}
