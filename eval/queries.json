@@ -36,6 +36,13 @@
   {"query": "Trump", "type": "broad"},
   {"query": "Apple", "type": "broad"},
 
+  {"query": "jenson huang", "type": "typo", "misspells": "Jensen Huang"},
+  {"query": "anthopic claude encryption", "type": "typo", "misspells": "Anthropic Claude encryption"},
+  {"query": "ukrainne war", "type": "typo", "misspells": "Ukraine war"},
+  {"query": "lululemmon", "type": "typo", "misspells": "Lululemon"},
+  {"query": "hezbolah lebanon", "type": "typo", "misspells": "Hezbollah Lebanon"},
+  {"query": "champions leage results", "type": "typo", "misspells": "Champions League results"},
+
   {"query": "Tour de France stage winner", "type": "no-answer"},
   {"query": "banana bread recipe", "type": "no-answer"},
   {"query": "asdkjqwe zzxy", "type": "no-answer"},

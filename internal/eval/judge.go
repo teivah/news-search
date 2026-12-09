@@ -101,7 +101,8 @@ func RunJudge(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder,
 }
 
 // gradeArticles adds to grades the grade of every candidate that has
-// none.
+// none. A typo query has no grades of its own: it is scored with those of
+// the query it misspells.
 func gradeArticles(ctx context.Context, searcher *search.Searcher, judge Judge, queries []Query, grades Grades) error {
 	type pair struct {
 		query   string
@@ -109,6 +110,9 @@ func gradeArticles(ctx context.Context, searcher *search.Searcher, judge Judge, 
 	}
 	var pairs []pair
 	for _, q := range queries {
+		if q.Type == Typo {
+			continue
+		}
 		candidates, err := searcher.Candidates(ctx, q.Query)
 		if err != nil {
 			return fmt.Errorf("candidates for %q: %w", q.Query, err)
@@ -188,8 +192,8 @@ func storyPairs(ctx context.Context, pool *pgxpool.Pool, searcher *search.Search
 		if q.Type == NoAnswer {
 			continue
 		}
-		urls := make([]string, 0, len(grades[q.Query]))
-		for url := range grades[q.Query] {
+		urls := make([]string, 0, len(grades[q.GradedAs()]))
+		for url := range grades[q.GradedAs()] {
 			urls = append(urls, url)
 		}
 		rows, err := pool.Query(ctx, `
@@ -214,11 +218,11 @@ func storyPairs(ctx context.Context, pool *pgxpool.Pool, searcher *search.Search
 			return nil, err
 		}
 
-		results, _, err := searcher.Search(ctx, q.Query, topK)
+		answer, err := searcher.Search(ctx, q.Query, topK)
 		if err != nil {
 			return nil, fmt.Errorf("search %q: %w", q.Query, err)
 		}
-		for _, r := range results {
+		for _, r := range answer.Results {
 			for _, rel := range r.Related {
 				pairs[pairKey(r.URL, rel.URL)] = true
 			}

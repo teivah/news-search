@@ -20,11 +20,24 @@ type response struct {
 	Query string `json:"query"`
 	// Degraded is true when the query couldn't be embedded: the results
 	// are the keyword matches only.
-	Degraded bool     `json:"degraded"`
-	Results  []Result `json:"results"`
+	Degraded bool `json:"degraded"`
+	// CorrectedQuery is the query the results answer, when the one typed
+	// matched nothing and had a misspelled word. exact=1 searches the
+	// query as typed.
+	CorrectedQuery string   `json:"corrected_query,omitempty"`
+	Results        []Result `json:"results"`
 }
 
-// Handler serves GET /search?q=...&limit=..., answering with JSON.
+// searcherFor returns the searcher a request asks for: with exact=1, one
+// that doesn't correct the query's spelling.
+func searcherFor(s *Searcher, r *http.Request) *Searcher {
+	if r.URL.Query().Get("exact") == "1" {
+		return s.Exact()
+	}
+	return s
+}
+
+// Handler serves GET /search?q=...&limit=...&exact=1, answering with JSON.
 func Handler(s *Searcher) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -46,20 +59,21 @@ func Handler(s *Searcher) http.Handler {
 		defer cancel()
 
 		start := time.Now()
-		results, degraded, err := s.Search(ctx, query, limit)
+		answer, err := searcherFor(s, r).Search(ctx, query, limit)
 		if err != nil {
 			slog.Error("search failed", "query", query, "err", err)
 			http.Error(w, "search failed", http.StatusBadGateway)
 			return
 		}
-		slog.Info("search", "query", query, "results", len(results), "degraded", degraded, "took", time.Since(start).Round(time.Millisecond))
+		slog.Info("search", "query", query, "results", len(answer.Results), "degraded", answer.Degraded, "corrected", answer.Corrected, "took", time.Since(start).Round(time.Millisecond))
 
+		results := answer.Results
 		if results == nil {
 			results = []Result{}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(response{Query: query, Degraded: degraded, Results: results})
+		_ = enc.Encode(response{Query: query, Degraded: answer.Degraded, CorrectedQuery: answer.Corrected, Results: results})
 	})
 }

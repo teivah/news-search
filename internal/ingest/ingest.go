@@ -56,6 +56,9 @@ type Article struct {
 // of 0 does a single pass.
 func Run(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, interval time.Duration) error {
 	feeds := newPoller(httpClient, time.Now)
+	if err := db.RebuildWords(ctx, pool, db.Articles, db.Words); err != nil {
+		slog.Error("words not rebuilt", "err", err)
+	}
 	for {
 		if err := pass(ctx, pool, embedder, feeds); err != nil {
 			slog.Error("ingest pass failed", "err", err)
@@ -78,6 +81,12 @@ func pass(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, feeds *pol
 	stored, _, err := Store(ctx, pool, embedder, db.Articles, articles)
 	if err != nil {
 		return err
+	}
+	if stored > 0 {
+		// The new articles' words become ones a query can be corrected to.
+		if err := db.RebuildWords(ctx, pool, db.Articles, db.Words); err != nil {
+			slog.Error("words not rebuilt", "err", err)
+		}
 	}
 	slog.Info("ingest pass done",
 		"feeds_downloaded", stats.Downloaded, "feeds_not_modified", stats.NotModified, "feeds_failed", stats.Failed,

@@ -12,10 +12,13 @@ import (
 )
 
 // The tables holding articles: the live one ingest fills, and eval's
-// frozen corpus, which has the same columns.
+// frozen corpus, which has the same columns. Each has its table of words
+// (see RebuildWords).
 const (
 	Articles     = "articles"
 	EvalArticles = "eval_articles"
+	Words        = "words"
+	EvalWords    = "eval_words"
 )
 
 //go:embed schema.sql
@@ -32,6 +35,29 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 	return pool, nil
+}
+
+// RebuildWords replaces the content of the words table with the words of
+// the articles table's titles and summaries, each with how many articles
+// hold it. It reads every article: fine for a corpus of thousands, to be
+// made incremental for a larger one.
+func RebuildWords(ctx context.Context, pool *pgxpool.Pool, articles, words string) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `DELETE FROM `+words); err != nil {
+		return fmt.Errorf("empty %s: %w", words, err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO `+words+` (word, articles)
+		SELECT word, ndoc
+		FROM ts_stat('SELECT to_tsvector(''simple'', title || '' '' || summary) FROM `+articles+`')`); err != nil {
+		return fmt.Errorf("fill %s: %w", words, err)
+	}
+	return tx.Commit(ctx)
 }
 
 // Vector formats v as pgvector's text input, "[1,2,3]", for a parameter

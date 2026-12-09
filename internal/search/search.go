@@ -77,27 +77,32 @@ type Embedder interface {
 type Searcher struct {
 	pool     *pgxpool.Pool
 	embedder Embedder
-	table    string
-	now      func() time.Time
+	// table holds the articles, words their words (see correct).
+	table string
+	words string
+	now   func() time.Time
 	// ungrouped turns story grouping off: every article is its own result.
 	ungrouped bool
 	// keywordOnly searches without embedding the query, as a search does
 	// when Voyage is down.
 	keywordOnly bool
+	// exact searches the query as typed, without correcting its spelling.
+	exact       bool
 	embeddings  *embeddingCache
 	embedBudget time.Duration
 }
 
 // New returns a Searcher over the live articles, as of now.
 func New(pool *pgxpool.Pool, embedder Embedder) *Searcher {
-	return NewOver(pool, embedder, db.Articles, time.Now)
+	return NewOver(pool, embedder, db.Articles, db.Words, time.Now)
 }
 
-// NewOver returns a Searcher over the articles in table, as of now():
-// eval searches its frozen corpus as of the time it was captured.
-func NewOver(pool *pgxpool.Pool, embedder Embedder, table string, now func() time.Time) *Searcher {
+// NewOver returns a Searcher over the articles in table, whose words are
+// in words, as of now(): eval searches its frozen corpus as of the time
+// it was captured.
+func NewOver(pool *pgxpool.Pool, embedder Embedder, table, words string, now func() time.Time) *Searcher {
 	return &Searcher{
-		pool: pool, embedder: embedder, table: table, now: now,
+		pool: pool, embedder: embedder, table: table, words: words, now: now,
 		embeddings: newEmbeddingCache(embeddingCacheSize), embedBudget: embedBudget,
 	}
 }
@@ -165,21 +170,76 @@ func (s *Searcher) KeywordOnly() *Searcher {
 	return &c
 }
 
-// Search returns the limit best stories for query: each result is a
-// story's best article, with the other articles telling it as Related.
-// degraded reports a search that went on without the query's embedding,
-// which Voyage didn't give in time: its results are the keyword matches
-// only.
-func (s *Searcher) Search(ctx context.Context, query string, limit int) (results []Result, degraded bool, err error) {
+// Exact returns a copy of s that searches a query as typed, for a reader
+// who meant the spelling the search would correct.
+func (s *Searcher) Exact() *Searcher {
+	c := *s
+	c.exact = true
+	return &c
+}
+
+// Answer is what a search returns.
+type Answer struct {
+	// Results are the best stories for the query: each is a story's best
+	// article, with the other articles telling it as Related.
+	Results []Result
+	// Degraded reports a search that went on without the query's
+	// embedding, which Voyage didn't give in time: the results are the
+	// keyword matches only.
+	Degraded bool
+	// Corrected is the query the results answer when it isn't the one
+	// typed: the typed one matched no keyword, and had a misspelled word.
+	Corrected string
+}
+
+// Search returns the limit best stories for query. A query matching no
+// keyword is searched again with its spelling corrected, if that changes
+// it and finds something.
+func (s *Searcher) Search(ctx context.Context, query string, limit int) (Answer, error) {
 	candidates, degraded, err := s.candidates(ctx, query)
 	if err != nil {
-		return nil, false, err
+		return Answer{}, err
 	}
-	results = rank(candidates, s.now(), true, degraded)
+	answer := Answer{Results: s.results(candidates, degraded, limit), Degraded: degraded}
+	if s.exact || matchesKeyword(candidates) {
+		return answer, nil
+	}
+
+	corrected, changed, err := s.correct(ctx, query)
+	if err != nil {
+		slog.Warn("query not checked for spelling", "query", query, "err", err)
+		return answer, nil
+	}
+	if !changed {
+		return answer, nil
+	}
+	candidates, degraded, err = s.candidates(ctx, corrected)
+	if err != nil {
+		return Answer{}, err
+	}
+	if results := s.results(candidates, degraded, limit); len(results) > 0 {
+		return Answer{Results: results, Degraded: degraded, Corrected: corrected}, nil
+	}
+	return answer, nil
+}
+
+// results ranks the candidates, leaves out those that aren't results and
+// folds the rest into at most limit stories.
+func (s *Searcher) results(candidates []candidate, degraded bool, limit int) []Result {
+	results := rank(candidates, s.now(), true, degraded)
 	if s.ungrouped {
-		return results[:min(limit, len(results))], degraded, nil
+		return results[:min(limit, len(results))]
 	}
-	return group(results, limit), degraded, nil
+	return group(results, limit)
+}
+
+func matchesKeyword(candidates []candidate) bool {
+	for _, c := range candidates {
+		if c.lexicalRank > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // Candidates returns every article either search finds for query, scored

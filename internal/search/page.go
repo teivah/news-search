@@ -19,12 +19,14 @@ type pageData struct {
 	Results []Result
 	// Degraded is true when the results are the keyword matches only.
 	Degraded bool
-	Took     time.Duration
-	Error    string
+	// Corrected is the query the results answer, when it isn't Query.
+	Corrected string
+	Took      time.Duration
+	Error     string
 }
 
 // Page serves the search page: GET / is the search bar, GET /?q=... the
-// bar and that query's results.
+// bar and that query's results, &exact=1 without correcting its spelling.
 func Page(s *Searcher) http.Handler {
 	page := template.Must(template.New("page").Funcs(template.FuncMap{
 		"ago": func(t time.Time) string { return ago(s.now().Sub(t)) },
@@ -37,14 +39,14 @@ func Page(s *Searcher) http.Handler {
 			defer cancel()
 
 			start := time.Now()
-			results, degraded, err := s.Search(ctx, data.Query, defaultLimit)
+			answer, err := searcherFor(s, r).Search(ctx, data.Query, defaultLimit)
 			data.Took = time.Since(start).Round(time.Millisecond)
 			if err != nil {
 				slog.Error("search failed", "query", data.Query, "err", err)
 				data.Error = "The search failed. Try again in a moment."
 				w.WriteHeader(http.StatusBadGateway)
 			}
-			data.Results, data.Degraded = results, degraded
+			data.Results, data.Degraded, data.Corrected = answer.Results, answer.Degraded, answer.Corrected
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := page.Execute(w, data); err != nil {

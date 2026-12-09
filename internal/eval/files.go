@@ -40,11 +40,27 @@ type Feed struct {
 // answer is no result.
 const NoAnswer = "no-answer"
 
+// Typo is the type of a query misspelling another one: the search should
+// answer it as it answers that one.
+const Typo = "typo"
+
 type Query struct {
 	Query string `json:"query"`
 	// Type groups queries in the report: breaking, ongoing, background,
-	// paraphrase, name, broad, or NoAnswer.
+	// paraphrase, name, broad, Typo or NoAnswer.
 	Type string `json:"type"`
+	// Misspells is, for a Typo query, the query it is a misspelling of:
+	// its right results are that query's.
+	Misspells string `json:"misspells,omitempty"`
+}
+
+// GradedAs is the query whose grades say what q's right results are: q
+// itself, or the query it misspells.
+func (q Query) GradedAs() string {
+	if q.Misspells != "" {
+		return q.Misspells
+	}
+	return q.Query
 }
 
 // Grade is Jev's judgment of how relevant an article is to a query, from

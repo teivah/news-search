@@ -35,6 +35,9 @@ const (
 type queryScore struct {
 	Query   Query
 	Results []search.Result
+	// Corrected is the query the search answered instead, if it corrected
+	// the spelling.
+	Corrected string
 	// NDCG is the ranking's quality against the grades, 0 to 1, a story
 	// counting once (see ndcg); Graded is how many of the results have a
 	// grade (the others count as 0), Repeats how many tell a story a
@@ -97,13 +100,14 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 
 	scores := make([]queryScore, len(queries))
 	for i, q := range queries {
-		results, _, err := searcher.Search(ctx, q.Query, topK)
+		answer, err := searcher.Search(ctx, q.Query, topK)
 		if err != nil {
 			return fmt.Errorf("search %q: %w", q.Query, err)
 		}
-		s := queryScore{Query: q, Results: results}
-		s.NDCG, s.Graded, s.Repeats = ndcg(results, grades[q.Query], stories)
-		s.Bad = bad(results, grades[q.Query])
+		results := answer.Results
+		s := queryScore{Query: q, Results: results, Corrected: answer.Corrected}
+		s.NDCG, s.Graded, s.Repeats = ndcg(results, grades[q.GradedAs()], stories)
+		s.Bad = bad(results, grades[q.GradedAs()])
 		s.MedianAge = medianAge(results, manifest.CapturedAt)
 		s.Publishers = publishers(results)
 		for _, r := range results {
@@ -117,11 +121,11 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 				}
 			}
 		}
-		everything, _, err := searcher.Search(ctx, q.Query, everyResult)
+		everything, err := searcher.Search(ctx, q.Query, everyResult)
 		if err != nil {
 			return fmt.Errorf("search %q: %w", q.Query, err)
 		}
-		s.Returned, s.Good, s.GoodMissed, s.BadReturned = threshold(everything, grades[q.Query])
+		s.Returned, s.Good, s.GoodMissed, s.BadReturned = threshold(everything.Results, grades[q.GradedAs()])
 		scores[i] = s
 	}
 
@@ -140,22 +144,29 @@ func newSearcher(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedd
 	if err != nil {
 		return nil, fmt.Errorf("embed queries: %w", err)
 	}
-	known := make(queryEmbeddings, len(queries))
+	known := queryEmbeddings{known: make(map[string][]float32, len(queries)), other: embedder}
 	for i, t := range texts {
-		known[t] = embeddings[i]
+		known.known[t] = embeddings[i]
 	}
-	return search.NewOver(pool, known, db.EvalArticles, func() time.Time { return manifest.CapturedAt }), nil
+	if err := db.RebuildWords(ctx, pool, db.EvalArticles, db.EvalWords); err != nil {
+		return nil, err
+	}
+	return search.NewOver(pool, known, db.EvalArticles, db.EvalWords, func() time.Time { return manifest.CapturedAt }), nil
 }
 
-// queryEmbeddings serves the embeddings of the queries embedded up front.
-type queryEmbeddings map[string][]float32
+// queryEmbeddings serves the embeddings of the queries embedded up front,
+// and asks other for any other text: a query the search corrected.
+type queryEmbeddings struct {
+	known map[string][]float32
+	other ingest.Embedder
+}
 
-func (e queryEmbeddings) Embed(_ context.Context, _ string, inputs []string) ([][]float32, error) {
+func (e queryEmbeddings) Embed(ctx context.Context, inputType string, inputs []string) ([][]float32, error) {
 	out := make([][]float32, len(inputs))
 	for i, in := range inputs {
-		embedding, ok := e[in]
+		embedding, ok := e.known[in]
 		if !ok {
-			return nil, fmt.Errorf("query %q wasn't embedded", in)
+			return e.other.Embed(ctx, inputType, inputs)
 		}
 		out[i] = embedding
 	}
@@ -298,7 +309,9 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 			types = append(types, s.Query.Type)
 		}
 		byType[s.Query.Type] = append(byType[s.Query.Type], s)
-		if s.Query.Type != NoAnswer {
+		// A typo query repeats the query it misspells: it has its own line,
+		// and stays out of the total.
+		if s.Query.Type != NoAnswer && s.Query.Type != Typo {
 			answerable = append(answerable, s)
 		}
 	}
@@ -307,11 +320,12 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tbad@10\tgraded@10\tempty\tmedian age\tpublishers\trepeats\tfolded\twrongly folded\tgood missed\tbad returned")
 	for _, t := range types {
-		if t != NoAnswer {
+		if t != NoAnswer && t != Typo {
 			row(tw, t, byType[t])
 		}
 	}
 	row(tw, "all", answerable)
+	row(tw, Typo, byType[Typo])
 	tw.Flush()
 
 	unjudged := 0
@@ -343,9 +357,12 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	}
 	for _, s := range scores {
 		fmt.Fprintf(w, "\n== %s [%s] nDCG %.2f, %d results\n", s.Query.Query, s.Query.Type, s.NDCG, len(s.Results))
+		if s.Corrected != "" {
+			fmt.Fprintf(w, "  corrected to %q\n", s.Corrected)
+		}
 		for i, r := range s.Results {
 			grade := "  -"
-			if g, ok := grades[s.Query.Query][r.URL]; ok {
+			if g, ok := grades[s.Query.GradedAs()][r.URL]; ok {
 				grade = fmt.Sprintf("%.1f", g)
 			}
 			fmt.Fprintf(w, "  %2d. [%s] %.2f  %s | %s\n", i+1, grade, r.Score, r.Source, r.Title)

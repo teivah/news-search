@@ -68,7 +68,7 @@ func TestEmbed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := NewOver(nil, tt.embedder, "articles", time.Now)
+			s := NewOver(nil, tt.embedder, "articles", "words", time.Now)
 			s.embedBudget = 20 * time.Millisecond
 
 			var embedding []float32
