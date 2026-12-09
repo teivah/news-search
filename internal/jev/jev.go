@@ -1,6 +1,6 @@
 // Package jev is a minimal client for TypeSafe's Jev "System One" API
 // (https://docs.typesafe.ai/api), which answers questions about a state.
-// Only its score question is used here.
+// Its score and yes/no ("noul") questions are used here.
 package jev
 
 import (
@@ -32,61 +32,74 @@ func NewClient(apiKey string) *Client {
 }
 
 type request struct {
-	State     any                      `json:"state"`
-	Model     string                   `json:"model"`
-	Questions map[string]scoreQuestion `json:"questions"`
+	State     any                    `json:"state"`
+	Model     string                 `json:"model"`
+	Questions map[string]jevQuestion `json:"questions"`
 }
 
-type scoreQuestion struct {
-	Type         string   `json:"type"`
+type jevQuestion struct {
+	Type         string   `json:"type"` // "score" or "noul"
 	Instructions string   `json:"instructions"`
-	Criteria     []string `json:"criteria"`
+	Criteria     []string `json:"criteria,omitempty"`
+}
+
+type answer struct {
+	Score float64 `json:"score"`
+	Noul  float64 `json:"noul"`
 }
 
 type response struct {
-	Answers map[string]struct {
-		Score float64 `json:"score"`
-	} `json:"answers"`
+	Answers map[string]answer `json:"answers"`
 }
 
 // Score asks Jev to place state on the scale levels describes, lowest
 // first, following instructions. It returns a level's index, 0 for the
 // first, or a value between two.
 func (c *Client) Score(ctx context.Context, state any, instructions string, levels []string) (float64, error) {
+	a, err := c.ask(ctx, state, jevQuestion{Type: "score", Instructions: instructions, Criteria: levels})
+	return a.Score, err
+}
+
+// YesNo asks Jev a yes/no question about state. It returns how sure Jev
+// is that the answer is yes, from 0 to 1.
+func (c *Client) YesNo(ctx context.Context, state any, instructions string) (float64, error) {
+	a, err := c.ask(ctx, state, jevQuestion{Type: "noul", Instructions: instructions})
+	return a.Noul, err
+}
+
+func (c *Client) ask(ctx context.Context, state any, q jevQuestion) (answer, error) {
 	body, err := json.Marshal(request{
-		State: state,
-		Model: Model,
-		Questions: map[string]scoreQuestion{
-			question: {Type: "score", Instructions: instructions, Criteria: levels},
-		},
+		State:     state,
+		Model:     Model,
+		Questions: map[string]jevQuestion{question: q},
 	})
 	if err != nil {
-		return 0, err
+		return answer{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return answer{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, err
+		return answer{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return 0, fmt.Errorf("jev: status %d: %s", resp.StatusCode, msg)
+		return answer{}, fmt.Errorf("jev: status %d: %s", resp.StatusCode, msg)
 	}
 
 	var out response
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return 0, fmt.Errorf("jev: decode response: %w", err)
+		return answer{}, fmt.Errorf("jev: decode response: %w", err)
 	}
-	answer, ok := out.Answers[question]
+	a, ok := out.Answers[question]
 	if !ok {
-		return 0, fmt.Errorf("jev: no answer in response")
+		return answer{}, fmt.Errorf("jev: no answer in response")
 	}
-	return answer.Score, nil
+	return a, nil
 }

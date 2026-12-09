@@ -54,6 +54,8 @@ type Searcher struct {
 	embedder Embedder
 	table    string
 	now      func() time.Time
+	// ungrouped turns story grouping off: every article is its own result.
+	ungrouped bool
 }
 
 // New returns a Searcher over the live articles, as of now.
@@ -114,6 +116,14 @@ type candidate struct {
 	embedding   []float32
 }
 
+// Ungrouped returns a copy of s that doesn't fold articles into stories,
+// for eval to measure what grouping changes.
+func (s *Searcher) Ungrouped() *Searcher {
+	c := *s
+	c.ungrouped = true
+	return &c
+}
+
 // Search returns the limit best stories for query: each result is a
 // story's best article, with the other articles telling it as Related.
 func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]Result, error) {
@@ -121,7 +131,11 @@ func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]Resul
 	if err != nil {
 		return nil, err
 	}
-	return group(rank(candidates, s.now(), true), limit), nil
+	results := rank(candidates, s.now(), true)
+	if s.ungrouped {
+		return results[:min(limit, len(results))], nil
+	}
+	return group(results, limit), nil
 }
 
 // Pool returns the articles worth judging for query: the perList best by

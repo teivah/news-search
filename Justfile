@@ -16,7 +16,7 @@ ingest *args:
 serve *args:
     go run . serve {{args}}
 
-# Score the search on the frozen corpus; `just eval -v` lists each query's results.
+# Score the search on the frozen corpus; `just eval -v` lists each query's results, `just eval -ungrouped` scores it without story grouping.
 eval *args:
     go run . eval {{args}}
 
@@ -24,7 +24,7 @@ eval *args:
 eval_capture:
     go run . eval capture
 
-# Grade with Jev the query-article pairs that have no grade yet (needs JEV_API_KEY).
+# Ask Jev for the judgments missing: article grades, and which articles tell the same story (needs JEV_API_KEY).
 eval_judge:
     go run . eval judge
 

@@ -19,6 +19,7 @@ const (
 	manifestFile = "manifest.json"
 	queriesFile  = "queries.json"
 	gradesFile   = "grades.json"
+	storiesFile  = "stories.json"
 	feedsDir     = "feeds"
 )
 
@@ -119,4 +120,63 @@ func writeGrades(dir string, grades Grades) error {
 		return list[i].URL < list[j].URL
 	})
 	return writeJSON(filepath.Join(dir, gradesFile), list)
+}
+
+// sameStoryFrom is how sure Jev must be for two articles to count as the
+// same story.
+const sameStoryFrom = 0.5
+
+// StoryPair is Jev's judgment of whether two articles tell the same news
+// story, whatever the query: Same is how sure it is that they do, from 0
+// to 1. A is the smaller URL.
+type StoryPair struct {
+	A    string  `json:"a"`
+	B    string  `json:"b"`
+	Same float64 `json:"same"`
+}
+
+// Stories indexes the same-story judgments by pair of URLs.
+type Stories map[[2]string]float64
+
+func pairKey(a, b string) [2]string {
+	if b < a {
+		a, b = b, a
+	}
+	return [2]string{a, b}
+}
+
+// Same reports whether a and b were judged the same story, and whether
+// the pair was judged at all. An unjudged pair isn't the same story:
+// only pairs similar enough to be are put to the judge.
+func (s Stories) Same(a, b string) (same, judged bool) {
+	v, judged := s[pairKey(a, b)]
+	return v >= sameStoryFrom, judged
+}
+
+// readStories returns the stored same-story judgments; none if the file
+// doesn't exist yet.
+func readStories(dir string) (Stories, error) {
+	var list []StoryPair
+	if err := readJSON(filepath.Join(dir, storiesFile), &list); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	stories := make(Stories, len(list))
+	for _, p := range list {
+		stories[pairKey(p.A, p.B)] = p.Same
+	}
+	return stories, nil
+}
+
+func writeStories(dir string, stories Stories) error {
+	list := make([]StoryPair, 0, len(stories))
+	for key, same := range stories {
+		list = append(list, StoryPair{A: key[0], B: key[1], Same: same})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].A != list[j].A {
+			return list[i].A < list[j].A
+		}
+		return list[i].B < list[j].B
+	})
+	return writeJSON(filepath.Join(dir, storiesFile), list)
 }

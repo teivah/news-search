@@ -8,7 +8,9 @@ import (
 )
 
 func TestNDCG(t *testing.T) {
-	grades := map[string]float64{"best": 3, "good": 2, "poor": 0}
+	grades := map[string]float64{"best": 3, "best again": 3, "good": 2, "poor": 0}
+	// "best again" tells the same story as "best".
+	stories := Stories{pairKey("best", "best again"): 0.9, pairKey("best", "good"): 0.1}
 	results := func(urls ...string) []search.Result {
 		out := make([]search.Result, len(urls))
 		for i, u := range urls {
@@ -22,6 +24,7 @@ func TestNDCG(t *testing.T) {
 		results    []search.Result
 		want       float64
 		wantGraded int
+		wantRepeat int
 	}{
 		{
 			name:       "the graded articles from best to worst score 1",
@@ -51,6 +54,15 @@ func TestNDCG(t *testing.T) {
 			wantGraded: 1,
 		},
 		{
+			// 3 / (3 + 2/log2(3)): the repeat gains nothing, and the best
+			// list holds the story once.
+			name:       "an article telling a story again gains nothing",
+			results:    results("best", "best again"),
+			want:       0.7039,
+			wantGraded: 2,
+			wantRepeat: 1,
+		},
+		{
 			name:    "no result scores 0",
 			results: nil,
 			want:    0,
@@ -58,12 +70,15 @@ func TestNDCG(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, graded := ndcg(tt.results, grades)
+			got, graded, repeats := ndcg(tt.results, grades, stories)
 			if math.Abs(got-tt.want) > 0.0001 {
 				t.Errorf("ndcg = %.4f, want %.4f", got, tt.want)
 			}
 			if graded != tt.wantGraded {
 				t.Errorf("graded = %d, want %d", graded, tt.wantGraded)
+			}
+			if repeats != tt.wantRepeat {
+				t.Errorf("repeats = %d, want %d", repeats, tt.wantRepeat)
 			}
 		})
 	}

@@ -20,38 +20,35 @@ import (
 const (
 	// topK is how many results a query is scored on: the first page.
 	topK = 10
-
-	// nearCopySimilarity is the cosine similarity from which two articles
-	// count as the same story told twice. On pairs from different
-	// publishers in the corpus, every sampled pair at 0.85 or above was the
-	// same story; between 0.80 and 0.85 most were, and one was a related
-	// but different story; under 0.80 they mix. So the count is a floor:
-	// it misses some repeats rather than flagging different stories.
-	nearCopySimilarity = 0.85
 )
 
 // queryScore is what one query's top results measure.
 type queryScore struct {
 	Query   Query
 	Results []search.Result
-	// NDCG is the ranking's quality against the grades, 0 to 1; graded is
-	// how many of the results have a grade (the others count as 0).
-	NDCG   float64
-	Graded int
+	// NDCG is the ranking's quality against the grades, 0 to 1, a story
+	// counting once (see ndcg); Graded is how many of the results have a
+	// grade (the others count as 0), Repeats how many tell a story a
+	// result above them already told.
+	NDCG    float64
+	Graded  int
+	Repeats int
 	// MedianAge is the results' median age at capture time.
 	MedianAge time.Duration
-	// Publishers is how many distinct publishers the results come from,
-	// NearCopies how many results repeat a story ranked above them.
+	// Publishers is how many distinct publishers the results come from.
 	Publishers int
-	NearCopies int
-	// Related is how many articles are folded under the results.
-	Related int
+	// Folded is how many articles the results hold as related coverage,
+	// WronglyFolded how many of those the judge says tell another story
+	// than their result, UnjudgedFolded how many it hasn't judged.
+	Folded         int
+	WronglyFolded  int
+	UnjudgedFolded int
 }
 
 // Run searches the frozen corpus for every query, as of its capture time,
 // and writes the report to w. With verbose, it also lists each query's
-// results.
-func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir string, verbose bool, w io.Writer) error {
+// results; with ungrouped, the search doesn't fold articles into stories.
+func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir string, ungrouped, verbose bool, w io.Writer) error {
 	manifest, err := load(ctx, pool, embedder, dir)
 	if err != nil {
 		return err
@@ -64,9 +61,16 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 	if err != nil {
 		return err
 	}
+	stories, err := readStories(dir)
+	if err != nil {
+		return err
+	}
 	searcher, err := newSearcher(ctx, pool, embedder, manifest, queries)
 	if err != nil {
 		return err
+	}
+	if ungrouped {
+		searcher = searcher.Ungrouped()
 	}
 
 	scores := make([]queryScore, len(queries))
@@ -76,19 +80,24 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 			return fmt.Errorf("search %q: %w", q.Query, err)
 		}
 		s := queryScore{Query: q, Results: results}
-		s.NDCG, s.Graded = ndcg(results, grades[q.Query])
+		s.NDCG, s.Graded, s.Repeats = ndcg(results, grades[q.Query], stories)
 		s.MedianAge = medianAge(results, manifest.CapturedAt)
 		s.Publishers = publishers(results)
 		for _, r := range results {
-			s.Related += len(r.Related)
-		}
-		if s.NearCopies, err = nearCopies(ctx, pool, results); err != nil {
-			return err
+			for _, rel := range r.Related {
+				s.Folded++
+				switch same, judged := stories.Same(r.URL, rel.URL); {
+				case !judged:
+					s.UnjudgedFolded++
+				case !same:
+					s.WronglyFolded++
+				}
+			}
 		}
 		scores[i] = s
 	}
 
-	report(w, manifest, scores, grades, verbose)
+	report(w, manifest, scores, grades, stories, verbose)
 	return nil
 }
 
@@ -126,32 +135,64 @@ func (e queryEmbeddings) Embed(_ context.Context, _ string, inputs []string) ([]
 }
 
 // ndcg is the results' discounted cumulative gain over the best one the
-// graded articles allow: a grade counts for less the lower it ranks
-// (divided by log2 of its position + 1). An ungraded result counts as 0.
-// It also returns how many results are graded.
-func ndcg(results []search.Result, grades map[string]float64) (score float64, graded int) {
+// graded articles allow. A result gains its grade, divided by log2 of its
+// position + 1 so it counts for less the lower it ranks; an ungraded
+// result gains 0, and so does one telling a story a result above it
+// already told. The best list is built the same way: the graded articles
+// from best grade down, each story once. It also returns how many results
+// are graded, and how many repeat a story.
+func ndcg(results []search.Result, grades map[string]float64, stories Stories) (score float64, graded, repeats int) {
 	var dcg float64
+	var shown []string
 	for i, r := range results {
 		grade, ok := grades[r.URL]
 		if ok {
 			graded++
 		}
+		if tellsAgain(stories, shown, r.URL) {
+			repeats++
+			grade = 0
+		}
+		shown = append(shown, r.URL)
 		dcg += grade / math.Log2(float64(i)+2)
 	}
 
-	best := make([]float64, 0, len(grades))
-	for _, g := range grades {
-		best = append(best, g)
+	urls := make([]string, 0, len(grades))
+	for url := range grades {
+		urls = append(urls, url)
 	}
-	sort.Sort(sort.Reverse(sort.Float64Slice(best)))
+	sort.Slice(urls, func(i, j int) bool {
+		if grades[urls[i]] != grades[urls[j]] {
+			return grades[urls[i]] > grades[urls[j]]
+		}
+		return urls[i] < urls[j]
+	})
 	var ideal float64
-	for i, g := range best[:min(topK, len(best))] {
-		ideal += g / math.Log2(float64(i)+2)
+	var best []string
+	for _, url := range urls {
+		if len(best) == topK {
+			break
+		}
+		if tellsAgain(stories, best, url) {
+			continue
+		}
+		ideal += grades[url] / math.Log2(float64(len(best))+2)
+		best = append(best, url)
 	}
 	if ideal == 0 {
-		return 0, graded
+		return 0, graded, repeats
 	}
-	return dcg / ideal, graded
+	return dcg / ideal, graded, repeats
+}
+
+// tellsAgain reports whether url tells the same story as one of above.
+func tellsAgain(stories Stories, above []string, url string) bool {
+	for _, a := range above {
+		if same, _ := stories.Same(a, url); same {
+			return true
+		}
+	}
+	return false
 }
 
 func medianAge(results []search.Result, now time.Time) time.Duration {
@@ -178,35 +219,9 @@ func publishers(results []search.Result) int {
 	return len(seen)
 }
 
-// nearCopies counts the results at least nearCopySimilarity similar to a
-// result ranked above them.
-func nearCopies(ctx context.Context, pool *pgxpool.Pool, results []search.Result) (int, error) {
-	if len(results) < 2 {
-		return 0, nil
-	}
-	urls := make([]string, len(results))
-	for i, r := range results {
-		urls[i] = r.URL
-	}
-	var n int
-	err := pool.QueryRow(ctx, `
-		WITH ranked AS (
-			SELECT a.embedding, u.position
-			FROM unnest($1::text[]) WITH ORDINALITY AS u(url, position)
-			JOIN `+db.EvalArticles+` a ON a.url = u.url
-		)
-		SELECT count(*) FROM ranked r
-		WHERE EXISTS (
-			SELECT 1 FROM ranked above
-			WHERE above.position < r.position
-			  AND 1 - (above.embedding <=> r.embedding) >= $2
-		)`, urls, nearCopySimilarity).Scan(&n)
-	return n, err
-}
-
 // report writes the per-type and overall table, then, with verbose, each
 // query's results.
-func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, verbose bool) {
+func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, stories Stories, verbose bool) {
 	fmt.Fprintf(w, "corpus captured %s, %d queries\n\n", manifest.CapturedAt.Format(time.RFC3339), len(scores))
 
 	byType := make(map[string][]queryScore)
@@ -224,7 +239,7 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	sort.Strings(types)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tgraded@10\tempty\tmedian age\tpublishers\tnear copies\tfolded")
+	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tgraded@10\tempty\tmedian age\tpublishers\trepeats\tfolded\twrongly folded")
 	for _, t := range types {
 		if t != NoAnswer {
 			row(tw, t, byType[t])
@@ -232,6 +247,14 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	}
 	row(tw, "all", answerable)
 	tw.Flush()
+
+	unjudged := 0
+	for _, s := range scores {
+		unjudged += s.UnjudgedFolded
+	}
+	if unjudged > 0 {
+		fmt.Fprintf(w, "\n%d folded articles have no same-story judgment: run the judge\n", unjudged)
+	}
 
 	if none := byType[NoAnswer]; len(none) > 0 {
 		empty := 0
@@ -255,24 +278,29 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 			}
 			fmt.Fprintf(w, "  %2d. [%s] %.2f  %s | %s\n", i+1, grade, r.Score, r.Source, r.Title)
 			for _, rel := range r.Related {
-				fmt.Fprintf(w, "        + %s | %s\n", rel.Source, rel.Title)
+				mark := "+"
+				if same, judged := stories.Same(r.URL, rel.URL); judged && !same {
+					mark = "x"
+				}
+				fmt.Fprintf(w, "        %s %s | %s\n", mark, rel.Source, rel.Title)
 			}
 		}
 	}
 }
 
-// row writes one line of averages over scores. graded@10 is the share of
-// the returned results that have a grade, empty how many queries returned
-// nothing, folded how many articles a query's results hold as related
-// coverage.
+// row writes one line over scores: averages per query, except graded@10,
+// the share of the returned results that have a grade, empty, how many
+// queries returned nothing, and wrongly folded, the share of the folded
+// articles the judge says tell another story than their result.
 func row(tw io.Writer, name string, scores []queryScore) {
 	if len(scores) == 0 {
 		return
 	}
 	var (
-		ndcgSum, publishers, copies, folded float64
-		graded, results, empty              int
-		age                                 time.Duration
+		ndcgSum, publishers, repeats float64
+		graded, results, empty       int
+		folded, wrong                int
+		age                          time.Duration
 	)
 	for _, s := range scores {
 		ndcgSum += s.NDCG
@@ -283,15 +311,20 @@ func row(tw io.Writer, name string, scores []queryScore) {
 		}
 		age += s.MedianAge
 		publishers += float64(s.Publishers)
-		copies += float64(s.NearCopies)
-		folded += float64(s.Related)
+		repeats += float64(s.Repeats)
+		folded += s.Folded
+		wrong += s.WronglyFolded
 	}
 	n := float64(len(scores))
 	gradedShare := 0.0
 	if results > 0 {
 		gradedShare = float64(graded) / float64(results)
 	}
-	fmt.Fprintf(tw, "%s\t%d\t%.3f\t%.0f%%\t%d\t%s\t%.1f\t%.1f\t%.1f\n",
+	wrongShare := "-"
+	if folded > 0 {
+		wrongShare = fmt.Sprintf("%d of %d", wrong, folded)
+	}
+	fmt.Fprintf(tw, "%s\t%d\t%.3f\t%.0f%%\t%d\t%s\t%.1f\t%.1f\t%.1f\t%s\n",
 		name, len(scores), ndcgSum/n, 100*gradedShare, empty,
-		(age / time.Duration(len(scores))).Round(time.Minute), publishers/n, copies/n, folded/n)
+		(age / time.Duration(len(scores))).Round(time.Minute), publishers/n, repeats/n, float64(folded)/n, wrongShare)
 }
