@@ -30,10 +30,25 @@ const (
 	relevanceWeight = 0.7
 	freshnessWeight = 0.3
 
-	// minSemantic is the similarity an article without any keyword match
-	// needs to be a result: below it, the article is only the closest of a
-	// table that holds nothing on the query.
-	minSemantic = 0.4
+	// An article matching the query's keywords is always a result. One
+	// that doesn't is a result only when the corpus covers the query and
+	// the article is close enough to the best one.
+	//
+	// coveredSemantic is the similarity of the most similar article from
+	// which the corpus covers a query none of its articles match by
+	// keyword: under it, the nearest articles are near by accident, and
+	// the answer is no result.
+	coveredSemantic = 0.55
+	// nearBest is the share of the most similar article's similarity an
+	// article without a keyword match needs. Similarities aren't on the
+	// same scale from one query to the next (a paraphrase's best article
+	// can be at 0.45, a named event's at 0.75), so the bar follows the
+	// query's best instead of being one value.
+	nearBest = 0.75
+	// minSemantic is the similarity such an article needs whatever the
+	// best one's: when the best is itself low, as for a one-word name,
+	// nearBest alone would let anything in.
+	minSemantic = 0.35
 
 	// storySimilarity is the cosine similarity from which two articles are
 	// the same story told twice: the lower-scored one is folded under the
@@ -249,17 +264,17 @@ func (s *Searcher) vectorSearch(ctx context.Context, embedding []float32, lexica
 }
 
 // rank scores the candidates and returns them best first. With threshold,
-// it leaves out those matching no keyword and less similar than
-// minSemantic.
+// it leaves out those that aren't results for the query (see isResult).
 func rank(candidates []candidate, now time.Time, threshold bool) []Result {
-	var bestLexical float64
+	var bestLexical, bestSemantic float64
 	for _, c := range candidates {
 		bestLexical = math.Max(bestLexical, c.lexicalRank)
+		bestSemantic = math.Max(bestSemantic, c.semantic)
 	}
 
 	results := make([]Result, 0, len(candidates))
 	for _, c := range candidates {
-		if threshold && c.lexicalRank == 0 && c.semantic < minSemantic {
+		if threshold && !isResult(c, bestLexical, bestSemantic) {
 			continue
 		}
 		scores := Scores{
@@ -285,6 +300,22 @@ func rank(candidates []candidate, now time.Time, threshold bool) []Result {
 
 	sort.SliceStable(results, func(i, j int) bool { return results[i].Score > results[j].Score })
 	return results
+}
+
+// isResult reports whether c is worth showing, given the best keyword
+// score and the best similarity among the query's candidates. An article
+// matching the keywords is. One that doesn't is when the corpus covers
+// the query, which a keyword match on any article or a best similarity of
+// coveredSemantic shows, and the article is within nearBest of that best
+// and at least minSemantic similar.
+func isResult(c candidate, bestLexical, bestSemantic float64) bool {
+	if c.lexicalRank > 0 {
+		return true
+	}
+	if bestLexical == 0 && bestSemantic < coveredSemantic {
+		return false
+	}
+	return c.semantic >= nearBest*bestSemantic && c.semantic >= minSemantic
 }
 
 // group folds the results, sorted best first, into at most limit stories.

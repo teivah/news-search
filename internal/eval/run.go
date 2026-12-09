@@ -38,10 +38,11 @@ type queryScore struct {
 	// NDCG is the ranking's quality against the grades, 0 to 1, a story
 	// counting once (see ndcg); Graded is how many of the results have a
 	// grade (the others count as 0), Repeats how many tell a story a
-	// result above them already told.
+	// result above them already told, Bad how many are graded bad.
 	NDCG    float64
 	Graded  int
 	Repeats int
+	Bad     int
 	// MedianAge is the results' median age at capture time.
 	MedianAge time.Duration
 	// Publishers is how many distinct publishers the results come from.
@@ -98,6 +99,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 		}
 		s := queryScore{Query: q, Results: results}
 		s.NDCG, s.Graded, s.Repeats = ndcg(results, grades[q.Query], stories)
+		s.Bad = bad(results, grades[q.Query])
 		s.MedianAge = medianAge(results, manifest.CapturedAt)
 		s.Publishers = publishers(results)
 		for _, r := range results {
@@ -207,6 +209,18 @@ func ndcg(results []search.Result, grades map[string]float64, stories Stories) (
 	return dcg / ideal, graded, repeats
 }
 
+// bad counts the results graded under badUnder. nDCG doesn't see them: a
+// result only ever adds to it, so a page loses nothing by showing one.
+func bad(results []search.Result, grades map[string]float64) int {
+	n := 0
+	for _, r := range results {
+		if grade, ok := grades[r.URL]; ok && grade < badUnder {
+			n++
+		}
+	}
+	return n
+}
+
 // threshold measures what the search lets through for a query, from all
 // it returns: how many articles that is, folded ones included, how many
 // graded articles are good, how many of those it doesn't return, and how
@@ -287,7 +301,7 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	sort.Strings(types)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tgraded@10\tempty\tmedian age\tpublishers\trepeats\tfolded\twrongly folded\tgood missed\tbad returned")
+	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tbad@10\tgraded@10\tempty\tmedian age\tpublishers\trepeats\tfolded\twrongly folded\tgood missed\tbad returned")
 	for _, t := range types {
 		if t != NoAnswer {
 			row(tw, t, byType[t])
@@ -342,7 +356,8 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	}
 }
 
-// row writes one line over scores: averages per query, except graded@10,
+// row writes one line over scores: averages per query (bad@10 is how
+// many of a query's results are graded bad), except graded@10,
 // the share of the returned results that have a grade, empty, how many
 // queries returned nothing, wrongly folded, the share of the folded
 // articles the judge says tell another story than their result, good
@@ -354,6 +369,7 @@ func row(tw io.Writer, name string, scores []queryScore) {
 	}
 	var (
 		ndcgSum, publishers, repeats float64
+		badSum                       float64
 		graded, results, empty       int
 		folded, wrong                int
 		good, goodMissed, bad        int
@@ -361,6 +377,7 @@ func row(tw io.Writer, name string, scores []queryScore) {
 	)
 	for _, s := range scores {
 		ndcgSum += s.NDCG
+		badSum += float64(s.Bad)
 		graded += s.Graded
 		results += len(s.Results)
 		if len(s.Results) == 0 {
@@ -384,7 +401,7 @@ func row(tw io.Writer, name string, scores []queryScore) {
 	if folded > 0 {
 		wrongShare = fmt.Sprintf("%d of %d", wrong, folded)
 	}
-	fmt.Fprintf(tw, "%s\t%d\t%.3f\t%.0f%%\t%d\t%s\t%.1f\t%.1f\t%.1f\t%s\t%d of %d\t%d\n",
-		name, len(scores), ndcgSum/n, 100*gradedShare, empty,
+	fmt.Fprintf(tw, "%s\t%d\t%.3f\t%.1f\t%.0f%%\t%d\t%s\t%.1f\t%.1f\t%.1f\t%s\t%d of %d\t%d\n",
+		name, len(scores), ndcgSum/n, badSum/n, 100*gradedShare, empty,
 		(age / time.Duration(len(scores))).Round(time.Minute), publishers/n, repeats/n, float64(folded)/n, wrongShare, goodMissed, good, bad)
 }

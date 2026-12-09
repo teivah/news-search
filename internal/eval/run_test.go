@@ -98,3 +98,12 @@ func TestThreshold(t *testing.T) {
 		t.Errorf("threshold = %d returned, %d good, %d good missed, %d bad returned; want 4, 3, 1, 1", returned, good, goodMissed, badReturned)
 	}
 }
+
+func TestBad(t *testing.T) {
+	grades := map[string]float64{"good": 3, "mid": 1, "bad": 0.9}
+	results := []search.Result{{URL: "good"}, {URL: "mid"}, {URL: "bad"}, {URL: "ungraded"}}
+
+	if got := bad(results, grades); got != 1 {
+		t.Errorf("bad = %d, want 1", got)
+	}
+}

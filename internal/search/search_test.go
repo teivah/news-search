@@ -33,19 +33,52 @@ func TestRank(t *testing.T) {
 		{
 			name: "a much more relevant old article beats a fresh weak one",
 			candidates: []candidate{
-				{title: "fresh weak", semantic: 0.45, publishedAt: now},
+				{title: "fresh weak", semantic: 0.65, publishedAt: now},
 				{title: "old strong", semantic: 0.8, lexicalRank: 1, publishedAt: ago(72 * time.Hour)},
 			},
 			want: []string{"old strong", "fresh weak"},
 		},
 		{
-			name: "an article with no keyword match and a low similarity is left out",
+			name: "without a keyword match, an article needs to be near the most similar one",
 			candidates: []candidate{
-				{title: "unrelated", semantic: 0.3, publishedAt: now},
-				{title: "keyword only", semantic: 0.3, lexicalRank: 0.2, publishedAt: now},
-				{title: "similar only", semantic: 0.5, publishedAt: ago(time.Hour)},
+				{title: "best", semantic: 0.6, publishedAt: now},
+				{title: "near", semantic: 0.5, publishedAt: ago(time.Hour)},
+				{title: "far", semantic: 0.4, publishedAt: now},
 			},
-			want: []string{"keyword only", "similar only"},
+			want: []string{"best", "near"},
+		},
+		{
+			name: "a keyword match is a result however dissimilar",
+			candidates: []candidate{
+				{title: "similar", semantic: 0.6, publishedAt: now},
+				{title: "keyword only", semantic: 0.2, lexicalRank: 0.2, publishedAt: now},
+			},
+			want: []string{"keyword only", "similar"},
+		},
+		{
+			name: "a query with no keyword match and no close article has no result",
+			candidates: []candidate{
+				{title: "nearest", semantic: 0.5, publishedAt: now},
+				{title: "next", semantic: 0.48, publishedAt: now},
+			},
+			want: nil,
+		},
+		{
+			name: "a keyword match on one article lets the others in on a low best similarity",
+			candidates: []candidate{
+				{title: "keyword", semantic: 0.44, lexicalRank: 1, publishedAt: now},
+				{title: "near", semantic: 0.4, publishedAt: ago(time.Hour)},
+				{title: "far", semantic: 0.3, publishedAt: now},
+			},
+			want: []string{"keyword", "near"},
+		},
+		{
+			name: "near a low best similarity isn't enough under the minimum",
+			candidates: []candidate{
+				{title: "keyword", semantic: 0.32, lexicalRank: 1, publishedAt: now},
+				{title: "near but dissimilar", semantic: 0.3, publishedAt: now},
+			},
+			want: []string{"keyword"},
 		},
 	}
 	for _, tt := range tests {
