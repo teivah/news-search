@@ -145,11 +145,11 @@ func fetchFeed(ctx context.Context, src Source, now time.Time) ([]Article, error
 }
 
 // toArticle maps a feed item to an Article; ok is false for an item
-// without a title or a link.
+// without a title or a usable link.
 func toArticle(src Source, item *gofeed.Item, now time.Time) (Article, bool) {
 	title := text(item.Title)
-	link := strings.TrimSpace(item.Link)
-	if title == "" || link == "" {
+	link, err := canonicalize(item.Link)
+	if title == "" || err != nil {
 		return Article{}, false
 	}
 	return Article{
