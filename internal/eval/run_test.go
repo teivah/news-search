@@ -83,3 +83,18 @@ func TestNDCG(t *testing.T) {
 		})
 	}
 }
+
+func TestThreshold(t *testing.T) {
+	grades := map[string]float64{"good": 3, "folded": 2, "missed": 2.5, "mid": 1.5, "bad": 0.2, "dropped": 0}
+	results := []search.Result{
+		{URL: "good", Related: []search.Related{{URL: "folded"}}},
+		{URL: "bad"},
+		{URL: "ungraded"},
+	}
+
+	returned, good, goodMissed, badReturned := threshold(results, grades)
+
+	if returned != 4 || good != 3 || goodMissed != 1 || badReturned != 1 {
+		t.Errorf("threshold = %d returned, %d good, %d good missed, %d bad returned; want 4, 3, 1, 1", returned, good, goodMissed, badReturned)
+	}
+}

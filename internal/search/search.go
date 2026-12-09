@@ -138,41 +138,15 @@ func (s *Searcher) Search(ctx context.Context, query string, limit int) ([]Resul
 	return group(results, limit), nil
 }
 
-// Pool returns the articles worth judging for query: the perList best by
-// keyword score, by similarity and by final score, with no threshold, so
-// a judgment exists for what a change to the ranking is likely to surface.
-func (s *Searcher) Pool(ctx context.Context, query string, perList int) ([]Result, error) {
+// Candidates returns every article either search finds for query, scored
+// and best first, with no threshold and no grouping: what a change to the
+// threshold or the ranking can surface, so what is worth judging.
+func (s *Searcher) Candidates(ctx context.Context, query string) ([]Result, error) {
 	candidates, err := s.candidates(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	results := rank(candidates, s.now(), false)
-
-	var pool []Result
-	seen := make(map[string]bool)
-	add := func(better func(a, b Result) bool, eligible func(Result) bool) {
-		sorted := append([]Result(nil), results...)
-		sort.SliceStable(sorted, func(i, j int) bool { return better(sorted[i], sorted[j]) })
-		taken := 0
-		for _, r := range sorted {
-			if taken == perList {
-				break
-			}
-			if !eligible(r) {
-				continue
-			}
-			taken++
-			if !seen[r.URL] {
-				seen[r.URL] = true
-				pool = append(pool, r)
-			}
-		}
-	}
-	all := func(Result) bool { return true }
-	add(func(a, b Result) bool { return a.Score > b.Score }, all)
-	add(func(a, b Result) bool { return a.Scores.Semantic > b.Scores.Semantic }, all)
-	add(func(a, b Result) bool { return a.Scores.Lexical > b.Scores.Lexical }, func(r Result) bool { return r.Scores.Lexical > 0 })
-	return pool, nil
+	return rank(candidates, s.now(), false), nil
 }
 
 // candidates returns the articles either search finds for query. The

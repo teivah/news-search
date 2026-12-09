@@ -20,6 +20,15 @@ import (
 const (
 	// topK is how many results a query is scored on: the first page.
 	topK = 10
+
+	// everyResult is a limit no query reaches: with it the search returns
+	// all it would ever show, which is what its threshold let through.
+	everyResult = 1000
+
+	// An article graded goodFrom or more answers the query; one graded
+	// under badUnder doesn't.
+	goodFrom = 2.0
+	badUnder = 1.0
 )
 
 // queryScore is what one query's top results measure.
@@ -43,6 +52,14 @@ type queryScore struct {
 	Folded         int
 	WronglyFolded  int
 	UnjudgedFolded int
+	// Returned is how many articles the search returns with no limit,
+	// folded ones included. Of the query's graded articles, GoodMissed is
+	// how many good ones aren't among them, BadReturned how many bad ones
+	// are; Good is how many are good.
+	Returned    int
+	Good        int
+	GoodMissed  int
+	BadReturned int
 }
 
 // Run searches the frozen corpus for every query, as of its capture time,
@@ -94,6 +111,11 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, dir 
 				}
 			}
 		}
+		everything, err := searcher.Search(ctx, q.Query, everyResult)
+		if err != nil {
+			return fmt.Errorf("search %q: %w", q.Query, err)
+		}
+		s.Returned, s.Good, s.GoodMissed, s.BadReturned = threshold(everything, grades[q.Query])
 		scores[i] = s
 	}
 
@@ -185,6 +207,32 @@ func ndcg(results []search.Result, grades map[string]float64, stories Stories) (
 	return dcg / ideal, graded, repeats
 }
 
+// threshold measures what the search lets through for a query, from all
+// it returns: how many articles that is, folded ones included, how many
+// graded articles are good, how many of those it doesn't return, and how
+// many bad ones it does.
+func threshold(results []search.Result, grades map[string]float64) (returned, good, goodMissed, badReturned int) {
+	shown := make(map[string]bool)
+	for _, r := range results {
+		shown[r.URL] = true
+		for _, rel := range r.Related {
+			shown[rel.URL] = true
+		}
+	}
+	for url, grade := range grades {
+		switch {
+		case grade >= goodFrom:
+			good++
+			if !shown[url] {
+				goodMissed++
+			}
+		case grade < badUnder && shown[url]:
+			badReturned++
+		}
+	}
+	return len(shown), good, goodMissed, badReturned
+}
+
 // tellsAgain reports whether url tells the same story as one of above.
 func tellsAgain(stories Stories, above []string, url string) bool {
 	for _, a := range above {
@@ -239,7 +287,7 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	sort.Strings(types)
 
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tgraded@10\tempty\tmedian age\tpublishers\trepeats\tfolded\twrongly folded")
+	fmt.Fprintln(tw, "type\tqueries\tnDCG@10\tgraded@10\tempty\tmedian age\tpublishers\trepeats\tfolded\twrongly folded\tgood missed\tbad returned")
 	for _, t := range types {
 		if t != NoAnswer {
 			row(tw, t, byType[t])
@@ -257,13 +305,19 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 	}
 
 	if none := byType[NoAnswer]; len(none) > 0 {
-		empty := 0
+		empty, returned := 0, 0
 		for _, s := range none {
-			if len(s.Results) == 0 {
+			if s.Returned == 0 {
 				empty++
 			}
+			returned += s.Returned
 		}
-		fmt.Fprintf(w, "\nno-answer queries returning nothing: %d of %d\n", empty, len(none))
+		fmt.Fprintf(w, "\nno-answer queries returning nothing: %d of %d (%d articles returned in all)\n", empty, len(none), returned)
+		for _, s := range none {
+			if s.Good > 0 {
+				fmt.Fprintf(w, "  %q has %d articles graded good: the corpus answers it\n", s.Query.Query, s.Good)
+			}
+		}
 	}
 
 	if !verbose {
@@ -290,8 +344,10 @@ func report(w io.Writer, manifest Manifest, scores []queryScore, grades Grades, 
 
 // row writes one line over scores: averages per query, except graded@10,
 // the share of the returned results that have a grade, empty, how many
-// queries returned nothing, and wrongly folded, the share of the folded
-// articles the judge says tell another story than their result.
+// queries returned nothing, wrongly folded, the share of the folded
+// articles the judge says tell another story than their result, good
+// missed, the share of the articles graded good that the search doesn't
+// return at any rank, and bad returned, how many graded bad it does.
 func row(tw io.Writer, name string, scores []queryScore) {
 	if len(scores) == 0 {
 		return
@@ -300,6 +356,7 @@ func row(tw io.Writer, name string, scores []queryScore) {
 		ndcgSum, publishers, repeats float64
 		graded, results, empty       int
 		folded, wrong                int
+		good, goodMissed, bad        int
 		age                          time.Duration
 	)
 	for _, s := range scores {
@@ -314,6 +371,9 @@ func row(tw io.Writer, name string, scores []queryScore) {
 		repeats += float64(s.Repeats)
 		folded += s.Folded
 		wrong += s.WronglyFolded
+		good += s.Good
+		goodMissed += s.GoodMissed
+		bad += s.BadReturned
 	}
 	n := float64(len(scores))
 	gradedShare := 0.0
@@ -324,7 +384,7 @@ func row(tw io.Writer, name string, scores []queryScore) {
 	if folded > 0 {
 		wrongShare = fmt.Sprintf("%d of %d", wrong, folded)
 	}
-	fmt.Fprintf(tw, "%s\t%d\t%.3f\t%.0f%%\t%d\t%s\t%.1f\t%.1f\t%.1f\t%s\n",
+	fmt.Fprintf(tw, "%s\t%d\t%.3f\t%.0f%%\t%d\t%s\t%.1f\t%.1f\t%.1f\t%s\t%d of %d\t%d\n",
 		name, len(scores), ndcgSum/n, 100*gradedShare, empty,
-		(age / time.Duration(len(scores))).Round(time.Minute), publishers/n, repeats/n, float64(folded)/n, wrongShare)
+		(age / time.Duration(len(scores))).Round(time.Minute), publishers/n, repeats/n, float64(folded)/n, wrongShare, goodMissed, good, bad)
 }

@@ -14,10 +14,6 @@ import (
 )
 
 const (
-	// poolPerList is how many articles each of the three rankings (by
-	// keyword score, by similarity, by final score) puts up for judging.
-	poolPerList = 20
-
 	// storyPairSimilarity is the cosine similarity from which two of a
 	// query's graded articles are put to the judge as a possible same
 	// story. Under it, no sampled pair was one, so the pair is taken as
@@ -65,10 +61,10 @@ type judgeArticle struct {
 
 // RunJudge asks Jev for the judgments the files under dir lack, one
 // request each, and adds them: the grade of every article in a query's
-// pool, then whether two articles tell the same story, for the pairs
-// worth asking about (see storyPairs). A no-answer query has no pool: its
-// right answer is no result. A request that fails is logged and left for
-// the next call.
+// candidates, then whether two articles tell the same story, for the
+// pairs worth asking about (see storyPairs). A no-answer query's
+// candidates are graded too: one graded good means the corpus does answer
+// it. A request that fails is logged and left for the next call.
 func RunJudge(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder, judge Judge, dir string) error {
 	manifest, err := load(ctx, pool, embedder, dir)
 	if err != nil {
@@ -104,7 +100,7 @@ func RunJudge(ctx context.Context, pool *pgxpool.Pool, embedder ingest.Embedder,
 	return writeStories(dir, stories)
 }
 
-// gradeArticles adds to grades the grade of every pooled article that has
+// gradeArticles adds to grades the grade of every candidate that has
 // none.
 func gradeArticles(ctx context.Context, searcher *search.Searcher, judge Judge, queries []Query, grades Grades) error {
 	type pair struct {
@@ -113,12 +109,9 @@ func gradeArticles(ctx context.Context, searcher *search.Searcher, judge Judge, 
 	}
 	var pairs []pair
 	for _, q := range queries {
-		if q.Type == NoAnswer {
-			continue
-		}
-		candidates, err := searcher.Pool(ctx, q.Query, poolPerList)
+		candidates, err := searcher.Candidates(ctx, q.Query)
 		if err != nil {
-			return fmt.Errorf("pool for %q: %w", q.Query, err)
+			return fmt.Errorf("candidates for %q: %w", q.Query, err)
 		}
 		for _, c := range candidates {
 			if _, ok := grades[q.Query][c.URL]; !ok {
@@ -186,12 +179,15 @@ func judgeStories(ctx context.Context, pool *pgxpool.Pool, searcher *search.Sear
 }
 
 // storyPairs returns the pairs of articles whose sameness the metrics
-// need: for each query, its graded articles at least storyPairSimilarity
-// similar to each other, and each article the search folds under a result
-// with that result.
+// need: for each query with an answer, its graded articles at least
+// storyPairSimilarity similar to each other, and each article the search
+// folds under a result with that result.
 func storyPairs(ctx context.Context, pool *pgxpool.Pool, searcher *search.Searcher, queries []Query, grades Grades) (map[[2]string]bool, error) {
 	pairs := make(map[[2]string]bool)
 	for _, q := range queries {
+		if q.Type == NoAnswer {
+			continue
+		}
 		urls := make([]string, 0, len(grades[q.Query]))
 		for url := range grades[q.Query] {
 			urls = append(urls, url)

@@ -40,5 +40,15 @@
   {"query": "banana bread recipe", "type": "no-answer"},
   {"query": "asdkjqwe zzxy", "type": "no-answer"},
   {"query": "papal conclave", "type": "no-answer"},
-  {"query": "Iceland volcano eruption", "type": "no-answer"}
+  {"query": "Iceland volcano eruption", "type": "no-answer"},
+  {"query": "Eiffel Tower fire", "type": "no-answer"},
+  {"query": "New Zealand prime minister resigns", "type": "no-answer"},
+  {"query": "Wimbledon final", "type": "no-answer"},
+  {"query": "Canada wildfire evacuation", "type": "no-answer"},
+  {"query": "Swiss referendum on banking secrecy", "type": "no-answer"},
+  {"query": "how to fix a leaking tap", "type": "no-answer"},
+  {"query": "python sort a list of dictionaries", "type": "no-answer"},
+  {"query": "best hiking boots for wide feet", "type": "no-answer"},
+  {"query": "qwpoeiru mnbvcx", "type": "no-answer"},
+  {"query": "lorem ipsum dolor", "type": "no-answer"}
 ]
