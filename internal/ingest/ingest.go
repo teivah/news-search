@@ -1,16 +1,15 @@
 // Package ingest polls the curated feeds and stores their new articles,
-// embedded, in one pass: fetch feeds, drop known URLs, embed, insert.
+// embedded, in one pass: download the feeds that changed (see poller),
+// drop known URLs, embed, insert.
 package ingest
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -56,8 +55,9 @@ type Article struct {
 // Run does a pass, then one every interval until ctx is done. An interval
 // of 0 does a single pass.
 func Run(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, interval time.Duration) error {
+	feeds := newPoller(httpClient, time.Now)
 	for {
-		if err := pass(ctx, pool, embedder); err != nil {
+		if err := pass(ctx, pool, embedder, feeds); err != nil {
 			slog.Error("ingest pass failed", "err", err)
 		}
 		if interval == 0 {
@@ -71,70 +71,32 @@ func Run(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, interval ti
 	}
 }
 
-func pass(ctx context.Context, pool *pgxpool.Pool, embedder Embedder) error {
+func pass(ctx context.Context, pool *pgxpool.Pool, embedder Embedder, feeds *poller) error {
 	start := time.Now()
-	articles := fetchAll(ctx, Sources, start)
+	articles, stats := feeds.poll(ctx, Sources)
 
 	stored, _, err := Store(ctx, pool, embedder, db.Articles, articles)
 	if err != nil {
 		return err
 	}
-	slog.Info("ingest pass done", "fetched", len(articles), "stored", stored, "took", time.Since(start).Round(time.Millisecond))
+	slog.Info("ingest pass done",
+		"feeds_downloaded", stats.Downloaded, "feeds_not_modified", stats.NotModified, "feeds_failed", stats.Failed,
+		"feeds_waiting", stats.Waiting, "feeds_disallowed", stats.Disallowed,
+		"articles", len(articles), "stored", stored, "took", time.Since(start).Round(time.Millisecond))
 	return nil
 }
 
-// fetchAll fetches every source, at most feedConcurrency at a time, and
-// returns their articles. A failing feed is logged and skipped.
-func fetchAll(ctx context.Context, sources []Source, now time.Time) []Article {
-	var (
-		mu       sync.Mutex
-		articles []Article
-		wg       sync.WaitGroup
-		sem      = make(chan struct{}, feedConcurrency)
-	)
-	for _, src := range sources {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-
-			body, err := Download(ctx, src.URL)
-			if err == nil {
-				var items []Article
-				if items, err = Parse(src, bytes.NewReader(body), now); err == nil {
-					mu.Lock()
-					articles = append(articles, items...)
-					mu.Unlock()
-					return
-				}
-			}
-			slog.Warn("feed failed", "source", src.Name, "url", src.URL, "err", err)
-		}()
-	}
-	wg.Wait()
-	return articles
-}
-
-// Download returns the feed at url, as served.
+// Download returns the feed at url, as served, whatever was downloaded
+// before: the full feed, for a capture.
 func Download(ctx context.Context, url string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, feedTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	resp, err := get(ctx, httpClient, url, "", "")
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, err
+	if resp.status != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.status)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("status %d", resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes))
+	return resp.body, nil
 }
 
 // Parse reads an RSS/Atom feed and returns its articles. now is the time
